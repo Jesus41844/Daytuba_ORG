@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   inviteMemberSchema,
+  inviteWorkspaceMemberSchema,
   updateMemberRoleSchema,
   createCommentSchema,
 } from "@/lib/validations";
@@ -79,5 +80,17 @@ describe("createCommentSchema", () => {
       body: "   ",
     });
     expect(r.success).toBe(false);
+  });
+});
+
+describe("correo de invitación", () => {
+  it("se normaliza (espacios y mayúsculas) en proyecto y espacio", () => {
+    const email = "  Ana.Perez@UTP.ac.pa ";
+    expect(inviteMemberSchema.parse({ projectId: "p", email }).email).toBe(
+      "ana.perez@utp.ac.pa"
+    );
+    expect(
+      inviteWorkspaceMemberSchema.parse({ workspaceId: "w", email }).email
+    ).toBe("ana.perez@utp.ac.pa");
   });
 });

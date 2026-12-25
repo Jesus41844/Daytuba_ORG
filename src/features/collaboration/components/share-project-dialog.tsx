@@ -20,9 +20,7 @@ import type { Project } from "@/types";
 import { cn } from "@/lib/utils";
 import {
   getProjectMembers,
-  searchUsers,
   type ProjectMemberProfile,
-  type UserSearchResult,
 } from "../queries";
 import { inviteMember, updateMemberRole, removeMember } from "../actions";
 
@@ -47,8 +45,6 @@ export function ShareProjectDialog({ project, isOwner }: ShareProjectDialogProps
 
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"viewer" | "editor">("viewer");
-  const [suggestions, setSuggestions] = useState<UserSearchResult[]>([]);
-  const [focused, setFocused] = useState(false);
   const [pendingInvite, setPendingInvite] = useState(false);
   const [rolePending, setRolePending] = useState<string | null>(null);
   const [removePending, setRemovePending] = useState<string | null>(null);
@@ -60,16 +56,6 @@ export function ShareProjectDialog({ project, isOwner }: ShareProjectDialogProps
       .catch(() => setError("No se pudieron cargar los miembros"))
       .finally(() => setLoading(false));
   }, [open, project.id]);
-
-  useEffect(() => {
-    if (!open || !focused) return;
-    const timer = setTimeout(() => {
-      searchUsers(email.trim(), project.id)
-        .then(setSuggestions)
-        .catch(() => setSuggestions([]));
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [email, open, focused, project.id]);
 
   function refresh() {
     getProjectMembers(project.id).then(setMembers).catch(() => undefined);
@@ -88,11 +74,10 @@ export function ShareProjectDialog({ project, isOwner }: ShareProjectDialogProps
       });
       setPendingInvite(false);
       if (!result.success) {
-        setError(result.error);
+        setError(result.errors?.email?.[0] ?? result.error);
         return;
       }
       setEmail("");
-      setSuggestions([]);
       refresh();
     });
   }
@@ -154,19 +139,17 @@ export function ShareProjectDialog({ project, isOwner }: ShareProjectDialogProps
             <Label
               htmlFor={`invite-email-${project.id}`}
             >
-              Nombre o email del usuario
+              Email del usuario
             </Label>
             <div className="flex items-center gap-2">
-              <div className="relative flex-1">
+              <div className="flex-1">
                 <Input
                   id={`invite-email-${project.id}`}
-                  type="text"
+                  type="email"
                   autoComplete="off"
-                  placeholder="nombre o usuario@ejemplo.com"
+                  placeholder="usuario@ejemplo.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  onFocus={() => setFocused(true)}
-                  onBlur={() => setTimeout(() => setFocused(false), 150)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -174,39 +157,6 @@ export function ShareProjectDialog({ project, isOwner }: ShareProjectDialogProps
                     }
                   }}
                 />
-                {focused && suggestions.length > 0 && (
-                  <div className="absolute top-full right-0 left-0 z-10 mt-1 overflow-hidden rounded-md border bg-popover shadow-lg">
-                    {suggestions.map((user) => (
-                      <button
-                        key={user.id}
-                        type="button"
-                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setEmail(user.email);
-                          setSuggestions([]);
-                          setFocused(false);
-                        }}
-                      >
-                        <Avatar className="size-5">
-                          <AvatarFallback className="text-[10px]">
-                            {(user.displayName || user.email).slice(0, 2).toUpperCase()}
-                          </AvatarFallback>
-                        </Avatar>
-                        <span className="min-w-0 flex-1 truncate">
-                          {user.displayName ? (
-                            <>
-                              <span className="font-medium">{user.displayName}</span>
-                              <span className="ml-2 text-muted-foreground">{user.email}</span>
-                            </>
-                          ) : (
-                            user.email
-                          )}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
               <div
                 className="flex items-center rounded-full border border-border/60 p-1"

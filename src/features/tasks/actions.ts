@@ -1,12 +1,12 @@
 "use server";
 
-import { and, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { db } from "@/db";
-import { mapTask, toDateOrNull } from "@/db/mappers";
-import { projectMembers, projects, tasks, users } from "@/db/schema";
+import { mapTask } from "@/db/mappers";
+import { tasks } from "@/db/schema";
 import type { Task } from "@/types";
 import { requireSession, type AuthUser } from "@/lib/auth/session";
 import {
@@ -14,6 +14,8 @@ import {
   getProjectAccess,
   requireTaskAccess,
 } from "@/lib/access";
+import { parseAppDate } from "@/lib/dates";
+import { getAssignableUsers } from "./queries";
 import { createNotification } from "@/features/notifications/service";
 import {
   type ActionResult,
@@ -74,45 +76,11 @@ async function getNextSortOrder(userId: string): Promise<number> {
 
 async function resolveAssigneeName(
   assigneeId: string,
-  projectId: string | null,
-  session: AuthUser
+  projectId: string | null
 ): Promise<string | null> {
-  if (assigneeId === session.uid) {
-    return session.displayName || session.email;
-  }
-
-  if (!projectId) return null;
-
-  const [ownerRows, memberRows] = await Promise.all([
-    db
-      .select({ userId: projects.userId })
-      .from(projects)
-      .where(eq(projects.id, projectId))
-      .limit(1),
-    db
-      .select({ userId: projectMembers.userId })
-      .from(projectMembers)
-      .where(
-        and(
-          eq(projectMembers.projectId, projectId),
-          eq(projectMembers.userId, assigneeId)
-        )
-      )
-      .limit(1),
-  ]);
-
-  const isOwner = ownerRows[0]?.userId === assigneeId;
-  if (!isOwner && !memberRows[0]) return null;
-
-  const userRows = await db
-    .select({ displayName: users.displayName, email: users.email })
-    .from(users)
-    .where(eq(users.id, assigneeId))
-    .limit(1);
-
-  const target = userRows[0];
-  if (!target) return null;
-  return target.displayName || target.email;
+  // Misma regla que ofrece el selector: lo que se lista es lo que se puede asignar.
+  const assignable = await getAssignableUsers(projectId);
+  return assignable.find((user) => user.id === assigneeId)?.displayName ?? null;
 }
 
 async function notifyAssignment(
@@ -163,8 +131,7 @@ export async function createTask(
     if (parsed.data.assigneeId) {
       const resolved = await resolveAssigneeName(
         parsed.data.assigneeId,
-        parsed.data.projectId ?? null,
-        session
+        parsed.data.projectId ?? null
       );
       if (resolved === null) {
         return {
@@ -189,13 +156,13 @@ export async function createTask(
         createdByName: session.displayName,
         assigneeId: parsed.data.assigneeId ?? null,
         assigneeName,
-        startDate: toDateOrNull(parsed.data.startDate ?? null),
-        dueDate: toDateOrNull(parsed.data.dueDate ?? null),
+        startDate: parseAppDate(parsed.data.startDate),
+        dueDate: parseAppDate(parsed.data.dueDate, { endOfDay: true }),
         estimatedHours: parsed.data.estimatedHours ?? null,
         recurrence:
           parsed.data.recurrence === "none" ? null : parsed.data.recurrence,
         sortOrder: await getNextSortOrder(session.uid),
-        reminderAt: toDateOrNull(parsed.data.reminderAt ?? null),
+        reminderAt: parseAppDate(parsed.data.reminderAt),
         categories: parsed.data.categories ?? [],
         source: "manual",
       })
@@ -259,8 +226,9 @@ export async function updateTask(
       } else {
         const name = await resolveAssigneeName(
           parsed.data.assigneeId,
-          parsed.data.projectId ?? existing.projectId,
-          session
+          parsed.data.projectId !== undefined
+            ? parsed.data.projectId
+            : existing.projectId
         );
         if (name === null) {
           return {
@@ -281,9 +249,9 @@ export async function updateTask(
     if (parsed.data.priority !== undefined)
       values.priority = parsed.data.priority;
     if (parsed.data.startDate !== undefined)
-      values.startDate = toDateOrNull(parsed.data.startDate ?? null);
+      values.startDate = parseAppDate(parsed.data.startDate);
     if (parsed.data.dueDate !== undefined)
-      values.dueDate = toDateOrNull(parsed.data.dueDate ?? null);
+      values.dueDate = parseAppDate(parsed.data.dueDate, { endOfDay: true });
     if (parsed.data.estimatedHours !== undefined)
       values.estimatedHours = parsed.data.estimatedHours ?? null;
     if (parsed.data.parentId !== undefined)
@@ -303,12 +271,8 @@ export async function updateTask(
       values.actualHours = parsed.data.actualHours ?? null;
     if (parsed.data.categories !== undefined)
       values.categories = parsed.data.categories;
-    if (parsed.data.pdfUrl !== undefined)
-      values.pdfUrl = parsed.data.pdfUrl ?? null;
-    if (parsed.data.pdfName !== undefined)
-      values.pdfName = parsed.data.pdfName ?? null;
     if (parsed.data.reminderAt !== undefined) {
-      values.reminderAt = toDateOrNull(parsed.data.reminderAt ?? null);
+      values.reminderAt = parseAppDate(parsed.data.reminderAt);
       values.reminderSentAt = null;
     }
 
@@ -345,8 +309,16 @@ export async function updateTask(
 
 export async function deleteTask(id: string): Promise<ActionResult> {
   try {
-    await findUserTask(id, { write: true });
-    await db.delete(tasks).where(eq(tasks.id, id));
+    const { row } = await findUserTask(id, { write: true });
+    if (row.moodleAssignmentId) {
+      // Si se borra la fila, el próximo sync la vuelve a crear.
+      await db
+        .update(tasks)
+        .set({ isArchived: true, updatedAt: new Date() })
+        .where(eq(tasks.id, id));
+    } else {
+      await db.delete(tasks).where(eq(tasks.id, id));
+    }
 
     revalidatePath("/dashboard/tasks");
     revalidatePath("/dashboard/projects");

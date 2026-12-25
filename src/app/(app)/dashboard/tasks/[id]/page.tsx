@@ -20,6 +20,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { formatDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 
 type Params = Promise<{ id: string }>;
@@ -157,11 +158,7 @@ export default async function TaskDetailPage({
                     Vencimiento
                   </span>
                   <span className="font-medium">
-                    {new Date(task.dueDate).toLocaleDateString("es-PE", {
-                      day: "numeric",
-                      month: "short",
-                      year: "numeric",
-                    })}
+                    {formatDate(task.dueDate)}
                   </span>
                 </div>
               )}
@@ -169,11 +166,7 @@ export default async function TaskDetailPage({
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">Inicio</span>
                   <span className="font-medium">
-                    {new Date(task.startDate).toLocaleDateString("es-PE", {
-                      day: "numeric",
-                      month: "short",
-                      year: "numeric",
-                    })}
+                    {formatDate(task.startDate)}
                   </span>
                 </div>
               )}

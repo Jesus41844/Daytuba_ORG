@@ -87,8 +87,6 @@ export function ScheduleManager({
         startTime: newStart,
         endTime: newEnd,
         color: newColor,
-        pdfUrl: null,
-        pdfName: null,
       });
       if (result.success) {
         onCreated(result.data);
@@ -168,8 +166,6 @@ export function ScheduleManager({
           startTime: entry.startTime,
           endTime: entry.endTime,
           color,
-          pdfUrl: null,
-          pdfName: null,
         });
         if (result.success) {
           onCreated(result.data);

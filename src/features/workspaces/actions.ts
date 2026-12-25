@@ -162,7 +162,7 @@ export async function inviteWorkspaceMember(
       .limit(1);
 
     const target = userRows[0];
-    if (!target) throw new NotFoundError("No existe un usuario con ese email");
+    if (!target) throw new AppError("NOT_FOUND", "No existe un usuario con ese email", 404);
 
     if (target.id === session.uid) {
       return {
@@ -264,15 +264,40 @@ export async function updateWorkspaceMemberRole(
 
     await requireWorkspaceAdmin(parsed.data.workspaceId);
 
-    await db
-      .update(workspaceMembers)
-      .set({ role: parsed.data.role, updatedAt: new Date() })
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, parsed.data.workspaceId),
-          eq(workspaceMembers.userId, parsed.data.memberUserId)
+    await db.transaction(async (tx) => {
+      // Bloquea a los administradores para que dos cambios a la vez no dejen el espacio sin ninguno.
+      const admins = await tx
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, parsed.data.workspaceId),
+            eq(workspaceMembers.role, "admin")
+          )
         )
-      );
+        .orderBy(asc(workspaceMembers.userId))
+        .for("update");
+
+      if (
+        parsed.data.role !== "admin" &&
+        admins.length === 1 &&
+        admins[0]!.userId === parsed.data.memberUserId
+      ) {
+        throw new ConflictError(
+          "El espacio necesita al menos un administrador. Nombra a otro antes de cambiar este rol."
+        );
+      }
+
+      await tx
+        .update(workspaceMembers)
+        .set({ role: parsed.data.role, updatedAt: new Date() })
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, parsed.data.workspaceId),
+            eq(workspaceMembers.userId, parsed.data.memberUserId)
+          )
+        );
+    });
 
     revalidateWorkspace();
     return { success: true, data: undefined };

@@ -1,7 +1,10 @@
-const CACHE_VERSION = "daytuba-v1";
+const CACHE_VERSION = "daytuba-v2";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const PAGES_CACHE = `${CACHE_VERSION}-pages`;
 const OFFLINE_URL = "/offline.html";
+
+// Formularios de acceso; el de restablecer lleva un token en la URL.
+const UNCACHED_PAGES = ["/login", "/register", "/forgot-password", "/reset-password"];
 
 const PRECACHE_URLS = [
   OFFLINE_URL,
@@ -61,11 +64,17 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches
-            .open(PAGES_CACHE)
-            .then((cache) => cache.put(request, copy))
-            .catch(() => undefined);
+          if (
+            response.ok &&
+            !response.redirected &&
+            !UNCACHED_PAGES.some((path) => url.pathname.startsWith(path))
+          ) {
+            const copy = response.clone();
+            caches
+              .open(PAGES_CACHE)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => undefined);
+          }
           return response;
         })
         .catch(async () => {

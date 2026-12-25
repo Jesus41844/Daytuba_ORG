@@ -1,8 +1,16 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 
 import { db } from "@/db";
 import { pushSubscriptions } from "@/db/schema";
 import { getSession } from "@/lib/auth/session";
+
+// El servidor hará peticiones a `endpoint`: solo https y de longitud razonable.
+const subscriptionSchema = z.object({
+  endpoint: z.url({ protocol: /^https$/ }).max(2048),
+  p256dh: z.string().min(1).max(256),
+  auth: z.string().min(1).max(256),
+});
 
 export async function POST(request: Request) {
   const session = await getSession();
@@ -10,20 +18,21 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 
-  let body: { endpoint?: string; p256dh?: string; auth?: string };
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
   }
 
-  const { endpoint, p256dh, auth } = body;
-  if (!endpoint || !p256dh || !auth) {
+  const parsed = subscriptionSchema.safeParse(body);
+  if (!parsed.success) {
     return NextResponse.json(
-      { error: "Faltan campos de la suscripción" },
+      { error: "Suscripción inválida" },
       { status: 400 }
     );
   }
+  const { endpoint, p256dh, auth } = parsed.data;
 
   const now = new Date();
   await db
@@ -37,7 +46,8 @@ export async function POST(request: Request) {
     })
     .onConflictDoUpdate({
       target: pushSubscriptions.endpoint,
-      set: { p256dh, auth },
+      // El navegador es el mismo pero puede haber entrado otro usuario.
+      set: { userId: session.uid, p256dh, auth },
     });
 
   return NextResponse.json({ ok: true });

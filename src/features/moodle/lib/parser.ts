@@ -91,6 +91,37 @@ export function moodleEventToTask(
   };
 }
 
+type MoodleBaseline = {
+  moodleTitle: string | null;
+  moodleDescription: string | null;
+  moodleDueDate: Date | null;
+};
+
+/**
+ * Lo que cambió en Moodle desde el último sync, listo para guardar. Lo que
+ * Moodle no tocó no aparece, así que las ediciones del usuario se conservan.
+ */
+export function moodleChanges(
+  current: MoodleBaseline,
+  incoming: { title: string; description: string | null; dueDate: Date | null }
+) {
+  return {
+    ...(incoming.title !== current.moodleTitle && {
+      title: incoming.title,
+      moodleTitle: incoming.title,
+    }),
+    ...(incoming.description !== current.moodleDescription && {
+      description: incoming.description,
+      moodleDescription: incoming.description,
+    }),
+    ...((incoming.dueDate?.getTime() ?? null) !==
+      (current.moodleDueDate?.getTime() ?? null) && {
+      dueDate: incoming.dueDate,
+      moodleDueDate: incoming.dueDate,
+    }),
+  };
+}
+
 export function buildCourseMap(courses: MoodleCourse[]): Map<number, MoodleCourse> {
   const map = new Map<number, MoodleCourse>();
   for (const course of courses) {

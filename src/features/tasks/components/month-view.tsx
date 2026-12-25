@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { dateKey } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import type { Task } from "@/types";
 import type { ScheduleBlock } from "@/features/schedule/types";
@@ -60,7 +61,7 @@ export function MonthView({
     const taskMap = new Map<string, Task[]>();
     for (const t of tasks) {
       if (!t.dueDate) continue;
-      const k = t.dueDate.slice(0, 10);
+      const k = dateKey(t.dueDate);
       const arr = taskMap.get(k);
       if (arr) arr.push(t);
       else taskMap.set(k, [t]);

@@ -42,7 +42,10 @@ export async function getUserSchedule(): Promise<ScheduleBlock[]> {
 }
 
 export async function createScheduleBlock(
-  data: Omit<ScheduleBlock, "id" | "userId" | "createdAt">
+  data: Omit<
+    ScheduleBlock,
+    "id" | "userId" | "createdAt" | "pdfUrl" | "pdfName"
+  >
 ): Promise<ActionResult<ScheduleBlock>> {
   try {
     const session = await requireSession();
@@ -56,8 +59,6 @@ export async function createScheduleBlock(
         startTime: data.startTime,
         endTime: data.endTime,
         color: data.color ?? "#0b57d0",
-        pdfUrl: data.pdfUrl ?? null,
-        pdfName: data.pdfName ?? null,
       })
       .returning();
 

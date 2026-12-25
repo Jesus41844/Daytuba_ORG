@@ -2,61 +2,22 @@
 
 import { useEffect, useRef } from "react";
 
-const SUBSCRIBED_KEY = "utp:push-subscribed";
+import { subscribeDevice } from "@/lib/push-client";
 
+// Nunca pide permiso (iPhone exige un gesto): eso lo hace el botón de Configuración.
 export function PushProvider() {
   const registeredRef = useRef(false);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
     if (registeredRef.current) return;
     registeredRef.current = true;
 
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
     if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) return;
+    if (window.Notification?.permission !== "granted") return;
 
-    async function register() {
-      try {
-        if (Notification.permission !== "granted") {
-          const permission = await Notification.requestPermission();
-          if (permission !== "granted") return;
-        }
-
-        if (localStorage.getItem(SUBSCRIBED_KEY)) return;
-
-        const registration = await navigator.serviceWorker.register("/sw.js");
-        await navigator.serviceWorker.ready;
-
-        const existing = await registration.pushManager.getSubscription();
-        if (existing) {
-          localStorage.setItem(SUBSCRIBED_KEY, "1");
-          return;
-        }
-
-        const subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY,
-        });
-
-        const json = subscription.toJSON();
-        if (!json.endpoint || !json.keys) return;
-
-        await fetch("/api/push/subscribe", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            endpoint: json.endpoint,
-            p256dh: json.keys.p256dh,
-            auth: json.keys.auth,
-          }),
-        });
-        localStorage.setItem(SUBSCRIBED_KEY, "1");
-      } catch {
-        // non-fatal: push subscription must never break the app
-      }
-    }
-
-    void register();
+    // Un fallo de push nunca debe romper la app.
+    subscribeDevice().catch(() => undefined);
   }, []);
 
   return null;

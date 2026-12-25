@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { config } from "@/proxy";
+import { NextRequest } from "next/server";
+
+import { config, proxy } from "@/proxy";
 
 // El matcher decide si el proxy llega a correr. Las rutas de cron se
 // autentican con el header Authorization, así que si el proxy las intercepta
@@ -24,5 +26,19 @@ describe("matcher del proxy", () => {
     expect(matcher.test("/dashboard/tasks")).toBe(true);
     expect(matcher.test("/api/push/subscribe")).toBe(true);
     expect(matcher.test("/api/blob-upload")).toBe(true);
+  });
+});
+
+describe("proxy con sesión abierta", () => {
+  const visit = (path: string) =>
+    proxy(
+      new NextRequest(`http://localhost${path}`, {
+        headers: { cookie: "__session=x" },
+      })
+    ).headers.get("location");
+
+  it("saca de /login pero deja abrir el enlace de recuperación", () => {
+    expect(visit("/login")).toBe("http://localhost/dashboard");
+    expect(visit("/reset-password?token=abc")).toBeNull();
   });
 });

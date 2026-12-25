@@ -1,7 +1,13 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
-const AUTH_PATHS = ["/login", "/register", "/api/auth"];
+const AUTH_PATHS = [
+  "/login",
+  "/register",
+  "/forgot-password",
+  "/reset-password",
+  "/api/auth",
+];
 const PUBLIC_ASSETS = ["/manifest.webmanifest", "/sw.js", "/offline.html"];
 
 function matchesPath(pathname: string, paths: string[]): boolean {
@@ -23,7 +29,8 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  if (sessionCookie && isAuthPath && pathname !== "/") {
+  // /reset-password se abre desde un correo: redirigir perdería el token.
+  if (sessionCookie && isAuthPath && pathname !== "/reset-password") {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 

@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, eq, ilike, notInArray, or } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 
 import { db } from "@/db";
 import { mapWorkspace } from "@/db/mappers";
@@ -12,12 +12,6 @@ import type { Workspace, WorkspaceMember, WorkspaceRole } from "@/types";
 export type WorkspaceWithRole = {
   workspace: Workspace;
   role: WorkspaceRole;
-};
-
-export type UserSearchResult = {
-  id: string;
-  email: string;
-  displayName: string;
 };
 
 export async function getUserWorkspaces(): Promise<WorkspaceWithRole[]> {
@@ -83,42 +77,5 @@ export async function getWorkspaceMembers(
     displayName: row.displayName,
     role: row.role as WorkspaceRole,
     joinedAt: row.joinedAt,
-  }));
-}
-
-export async function searchWorkspaceInviteUsers(
-  term: string,
-  workspaceId: string
-): Promise<UserSearchResult[]> {
-  const session = await requireSession();
-  await requireWorkspaceAccess(workspaceId);
-
-  const query = term.trim();
-
-  const memberRows = await db
-    .select({ userId: workspaceMembers.userId })
-    .from(workspaceMembers)
-    .where(eq(workspaceMembers.workspaceId, workspaceId));
-
-  const excludedIds = [session.uid, ...memberRows.map((row) => row.userId)];
-
-  const searchCondition = query
-    ? or(
-        ilike(users.email, `%${query}%`),
-        ilike(users.displayName, `%${query}%`)
-      )
-    : undefined;
-
-  const rows = await db
-    .select({ id: users.id, email: users.email, displayName: users.displayName })
-    .from(users)
-    .where(and(notInArray(users.id, excludedIds), searchCondition))
-    .orderBy(asc(users.email))
-    .limit(10);
-
-  return rows.map((row) => ({
-    id: row.id,
-    email: row.email,
-    displayName: row.displayName,
   }));
 }

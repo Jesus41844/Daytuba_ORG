@@ -65,7 +65,7 @@ describe("buildReminderPayload", () => {
 });
 
 describe("DUE_WINDOW_MS", () => {
-  it("es una ventana de un día", () => {
-    expect(DUE_WINDOW_MS).toBe(24 * 60 * 60 * 1000);
+  it("cubre un cron diario que llega tarde", () => {
+    expect(DUE_WINDOW_MS).toBe(48 * 60 * 60 * 1000);
   });
 });

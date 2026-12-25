@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { moodleEventToTask } from "@/features/moodle/lib/parser";
+import { moodleChanges, moodleEventToTask } from "@/features/moodle/lib/parser";
 import type { MoodleCourse, MoodleEvent } from "@/features/moodle/types";
 
 const baseEvent: MoodleEvent = {
@@ -49,5 +49,22 @@ describe("moodleEventToTask", () => {
     };
     const task = moodleEventToTask(event, undefined, "ecampus", "user-1");
     expect(task.title).not.toContain("undefined");
+  });
+});
+describe("moodleChanges", () => {
+  const due = new Date("2026-10-06T04:59:00Z");
+  const base = { moodleTitle: "Tarea 1", moodleDescription: null, moodleDueDate: due };
+
+  it("no devuelve nada si Moodle no cambió, aunque el usuario haya editado", () => {
+    expect(
+      moodleChanges(base, { title: "Tarea 1", description: null, dueDate: new Date(due) })
+    ).toEqual({});
+  });
+
+  it("devuelve solo lo que Moodle cambió", () => {
+    const nueva = new Date("2026-10-08T04:59:00Z");
+    expect(
+      moodleChanges(base, { title: "Tarea 1", description: null, dueDate: nueva })
+    ).toEqual({ dueDate: nueva, moodleDueDate: nueva });
   });
 });

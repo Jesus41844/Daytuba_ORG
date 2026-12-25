@@ -17,17 +17,13 @@ El roadmap, las fases y los pendientes viven en la nota de Obsidian, no en el
 README: `~/Documents/ObsidianDaytubaOS/DaytubaOS/02 Projects/UTP Tasks.md`.
 Consultarla antes de asumir en qué fase está el proyecto.
 
-## Base de datos: Supabase, no Docker
-Ya no se usa Postgres local en Docker. `DATABASE_URL` debe apuntar a Supabase.
-Para desarrollo local, traer las variables reales de producción:
-
-```
-npx vercel login
-npx vercel env pull
-```
-
-(proyecto Vercel: `jesus41844s-projects/daytuba-org`). Si `DATABASE_URL` sigue
-apuntando a `localhost:5433`, login/registro fallan con `ECONNREFUSED`.
+## Base de datos: desarrollo usa la suya, nunca la de producción
+Producción es Supabase. Para desarrollo, `DATABASE_URL` apunta a una base
+propia: `docker compose -f docker-compose.dev.yml up -d`
+(`postgres://utp:utp@localhost:5433/utp_tasks`) o un segundo proyecto de
+Supabase. No traer las variables de producción (`vercel env pull`) para
+desarrollar. Migraciones a producción: ver "Producción (Vercel + Supabase)" en
+el README, siempre con copia de seguridad antes y a petición del usuario.
 
 ## Deploy
 `git push origin self-hosted` dispara un deploy de producción en Vercel

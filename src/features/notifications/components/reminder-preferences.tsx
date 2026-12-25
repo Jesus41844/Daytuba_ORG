@@ -3,11 +3,87 @@
 import * as React from "react";
 import { Bell, Mail } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
   updateReminderPreferences,
 } from "@/features/notifications/actions";
 import type { ReminderPreferences } from "@/features/notifications/queries";
+import { subscribeDevice } from "@/lib/push-client";
+
+const noopSubscribe = () => () => {};
+
+function getPushSupport(): NotificationPermission | "unsupported" {
+  if (
+    !process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window) ||
+    !("Notification" in window)
+  ) {
+    return "unsupported";
+  }
+  return Notification.permission;
+}
+
+// shortcut: con permiso concedido se muestra "activadas" sin comprobar el registro automático;
+// si ese registro llega a fallar en la práctica, comprobar aquí la suscripción real.
+function DevicePush() {
+  // null en el servidor y en la hidratación: el permiso solo existe en el navegador.
+  const support = React.useSyncExternalStore(
+    noopSubscribe,
+    getPushSupport,
+    () => null
+  );
+  const [status, setStatus] = React.useState<"idle" | "pending" | "error">(
+    "idle"
+  );
+
+  function enable() {
+    // Sin await previo: iOS solo muestra el diálogo dentro del propio clic.
+    Notification.requestPermission()
+      .then((permission) =>
+        permission === "granted" ? subscribeDevice() : undefined
+      )
+      .then(() => setStatus("idle"))
+      .catch(() => setStatus("error"));
+    setStatus("pending");
+  }
+
+  if (support === null) return null;
+
+  let message: string | null = null;
+  if (support === "unsupported") {
+    message =
+      "Las notificaciones no son compatibles o no están configuradas. En iPhone, instala primero la app en la pantalla de inicio.";
+  } else if (support === "denied") {
+    message =
+      "Las notificaciones están bloqueadas en el navegador. Permítelas en los ajustes del sitio.";
+  } else if (support === "granted" && status === "idle") {
+    message = "Notificaciones activadas en este dispositivo.";
+  } else if (status === "error") {
+    message = "No se pudieron activar las notificaciones. Inténtalo de nuevo.";
+  }
+  const canEnable =
+    support === "default" || (support === "granted" && status !== "idle");
+
+  return (
+    <div className="flex flex-col items-start gap-2 pl-6.5">
+      {canEnable && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={status === "pending"}
+          onClick={enable}
+        >
+          Activar notificaciones en este dispositivo
+        </Button>
+      )}
+      <p aria-live="polite" className="text-xs text-muted-foreground">
+        {message}
+      </p>
+    </div>
+  );
+}
 
 export function ReminderPreferences({
   initial,
@@ -63,6 +139,8 @@ export function ReminderPreferences({
           }}
         />
       </div>
+
+      <DevicePush />
 
       <div className="flex items-center justify-between gap-4">
         <div className="flex min-w-0 flex-1 items-start gap-2.5">

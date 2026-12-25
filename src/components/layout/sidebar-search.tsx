@@ -2,9 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { format } from "date-fns";
-import { es } from "date-fns/locale";
 import { CalendarIcon, Search } from "lucide-react";
+import { formatDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { searchTasks } from "@/features/tasks/queries";
 import type { Task } from "@/types";
@@ -27,13 +26,25 @@ export function SidebarSearch() {
   const containerRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [prevPath, setPrevPath] = useState(pathname);
+  // Número de la última petición: las respuestas anteriores se descartan.
+  const requestRef = useRef(0);
 
   if (pathname !== prevPath) {
     setPrevPath(pathname);
     setQuery("");
     setResults([]);
     setOpen(false);
+    setIsSearching(false);
   }
+
+  // Al cambiar de ruta (o desmontar) se anula lo pendiente.
+  useEffect(
+    () => () => {
+      requestRef.current++;
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    },
+    [pathname]
+  );
 
   useEffect(() => {
     function onPointerDown(e: PointerEvent) {
@@ -51,6 +62,7 @@ export function SidebarSearch() {
   function handleChange(value: string) {
     setQuery(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    const request = ++requestRef.current;
 
     if (!value.trim()) {
       setResults([]);
@@ -64,11 +76,11 @@ export function SidebarSearch() {
     debounceRef.current = setTimeout(async () => {
       try {
         const found = await searchTasks(value);
-        if (query.trim()) setResults(found);
+        if (request === requestRef.current) setResults(found);
       } catch {
-        setResults([]);
+        if (request === requestRef.current) setResults([]);
       } finally {
-        setIsSearching(false);
+        if (request === requestRef.current) setIsSearching(false);
       }
     }, 250);
   }
@@ -125,7 +137,7 @@ export function SidebarSearch() {
                     {task.dueDate && (
                       <span suppressHydrationWarning className="flex items-center gap-1">
                         <CalendarIcon className="size-3" />
-                        {format(new Date(task.dueDate), "d MMM", { locale: es })}
+                        {formatDate(task.dueDate, { day: "numeric", month: "short" })}
                       </span>
                     )}
                   </span>

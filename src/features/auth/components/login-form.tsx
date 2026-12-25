@@ -13,19 +13,8 @@ import { toast } from "@/components/ui/toast";
 
 import { useLogin } from "../hooks";
 
-function SubmitButton() {
-  const { pending } = useLogin();
-
-  return (
-    <Button type="submit" className="w-full" disabled={pending}>
-      {pending && <Loader2 className="animate-spin" aria-hidden="true" />}
-      Entrar
-    </Button>
-  );
-}
-
 export function LoginForm() {
-  const { login } = useLogin();
+  const { login, pending } = useLogin();
 
   const form = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
@@ -85,7 +74,16 @@ export function LoginForm() {
             </p>
           )}
         </div>
-        <SubmitButton />
+        <Link
+          href="/forgot-password"
+          className="justify-self-end text-sm text-muted-foreground underline-offset-4 hover:underline"
+        >
+          ¿Olvidaste tu contraseña?
+        </Link>
+        <Button type="submit" className="w-full" disabled={pending}>
+          {pending && <Loader2 className="animate-spin" aria-hidden="true" />}
+          Entrar
+        </Button>
       </form>
       <p className="text-center text-sm text-muted-foreground">
         ¿No tienes una cuenta?{" "}

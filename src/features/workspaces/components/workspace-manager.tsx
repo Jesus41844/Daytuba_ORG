@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   Building2,
@@ -33,6 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 import {
   createWorkspace,
   deleteWorkspace,
@@ -42,10 +43,7 @@ import {
   updateWorkspace,
   updateWorkspaceMemberRole,
 } from "../actions";
-import {
-  getWorkspaceMembers,
-  searchWorkspaceInviteUsers,
-} from "../queries";
+import { getWorkspaceMembers } from "../queries";
 import type { Workspace, WorkspaceMember, WorkspaceRole } from "@/types";
 import type { WorkspaceWithRole } from "../queries";
 
@@ -210,40 +208,8 @@ function InviteForm({
 }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<WorkspaceRole>("member");
-  const [suggestions, setSuggestions] = useState<
-    { id: string; email: string; displayName: string }[]
-  >([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    };
-  }, []);
-
-  function handleSearchChange(value: string) {
-    setEmail(value);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-
-    if (!value.trim()) {
-      setSuggestions([]);
-      setShowSuggestions(false);
-      return;
-    }
-
-    debounceRef.current = setTimeout(() => {
-      void searchWorkspaceInviteUsers(value.trim(), workspaceId).then(
-        (results) => {
-          setSuggestions(results);
-          setShowSuggestions(results.length > 0);
-        }
-      );
-    }, 300);
-  }
-
   function submit(inviteEmail: string) {
     if (!inviteEmail.trim()) return;
     setError(null);
@@ -254,55 +220,25 @@ function InviteForm({
         role,
       });
       if (!result.success) {
-        setError(result.error);
+        setError(result.errors?.email?.[0] ?? result.error);
         return;
       }
       setEmail("");
-      setSuggestions([]);
-      setShowSuggestions(false);
       onInvited();
     });
   }
 
   return (
-    <div className="relative flex flex-col gap-2">
-      {showSuggestions && (
-        <div className="absolute bottom-full left-0 z-10 mb-1 w-full overflow-hidden rounded-xl border bg-popover shadow-md">
-          {suggestions.map((user) => (
-            <button
-              key={user.id}
-              type="button"
-              onClick={() => {
-                setEmail(user.email);
-                setSuggestions([]);
-                setShowSuggestions(false);
-              }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted"
-            >
-              <span className="line-clamp-1 flex-1">
-                <span className="font-medium">{user.displayName}</span>
-                <span className="text-muted-foreground"> · {user.email}</span>
-              </span>
-              <span className="shrink-0 text-xs text-muted-foreground">
-                Invitar
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
+    <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 sm:max-w-xs">
           <UserPlus className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={email}
-            onChange={(event) => handleSearchChange(event.target.value)}
+            onChange={(event) => setEmail(event.target.value)}
             placeholder="Email del miembro"
             className="pl-8"
             type="email"
-            onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
-            onFocus={() => {
-              if (suggestions.length > 0) setShowSuggestions(true);
-            }}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
@@ -352,11 +288,18 @@ function MemberRow({
     if (!canManage) return;
     setRolePending(true);
     void (async () => {
-      await updateWorkspaceMemberRole({
+      const result = await updateWorkspaceMemberRole({
         workspaceId: workspace.id,
         memberUserId: member.userId,
         role,
       });
+      if (!result.success) {
+        toast.add({
+          title: "No se pudo cambiar el rol",
+          description: result.error,
+          type: "error",
+        });
+      }
       setRolePending(false);
       onChanged();
       router.refresh();

@@ -2,6 +2,7 @@
 
 import { useMemo, useCallback, useRef, useEffect } from "react";
 import { FileText } from "lucide-react";
+import { dateKey } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import type { Task } from "@/types";
 import type { ScheduleBlock } from "@/features/schedule/types";
@@ -75,7 +76,7 @@ export function DayView({
   const dayTasks = useMemo(
     () =>
       tasks
-        .filter((t) => t.dueDate?.slice(0, 10) === key)
+        .filter((t) => t.dueDate && dateKey(t.dueDate) === key)
         .sort((a, b) => {
           const pa = a.priority === "urgent" ? 0 : a.priority === "high" ? 1 : a.priority === "medium" ? 2 : 3;
           const pb = b.priority === "urgent" ? 0 : b.priority === "high" ? 1 : b.priority === "medium" ? 2 : 3;

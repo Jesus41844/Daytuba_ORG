@@ -19,7 +19,7 @@ export const registerSchema = z.object({
 });
 
 export const createTaskSchema = z.object({
-  title: z.string().min(1, "El título es requerido").max(500),
+  title: z.string().trim().min(1, "El título es requerido").max(500),
   description: z.string().max(5000).optional(),
   projectId: z.string().min(1).optional(),
   priority: z
@@ -37,14 +37,28 @@ export const createTaskSchema = z.object({
   assigneeId: z.string().min(1).optional(),
 });
 
+// Un campo vaciado en el formulario llega como "": significa "quitar el valor".
+const clearable = (max = 500) =>
+  z
+    .string()
+    .max(max)
+    .transform((value) => value || null)
+    .nullable()
+    .optional();
+
 export const updateTaskSchema = createTaskSchema.partial().extend({
+  // Sin default: partial() los conserva y cada edición parcial los reiniciaría.
+  priority: createTaskSchema.shape.priority.unwrap().optional(),
+  recurrence: createTaskSchema.shape.recurrence.unwrap().optional(),
+  description: clearable(5000),
+  projectId: clearable(),
+  startDate: clearable(),
+  dueDate: clearable(),
   status: z.enum(["pending", "in_progress", "review", "completed", "cancelled"]).optional(),
   isArchived: z.boolean().optional(),
   actualHours: z.number().min(0).max(1000).optional(),
   categories: z.array(z.string()).optional(),
-  pdfUrl: z.string().url().nullable().optional(),
-  pdfName: z.string().max(255).nullable().optional(),
-  reminderAt: z.string().nullable().optional(),
+  reminderAt: clearable(),
   assigneeId: z.string().min(1).nullable().optional(),
 });
 
@@ -61,9 +75,12 @@ export const createCategorySchema = z.object({
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Color inválido").optional(),
 });
 
+// Los usuarios se guardan en minúsculas: la invitación debe buscar igual.
+const inviteEmail = z.string().trim().toLowerCase().email("Email inválido");
+
 export const inviteMemberSchema = z.object({
   projectId: z.string().min(1),
-  email: z.string().email("Email inválido"),
+  email: inviteEmail,
   role: z.enum(["viewer", "editor"]).default("viewer"),
 });
 
@@ -103,7 +120,7 @@ export const updateWorkspaceSchema = z.object({
 
 export const inviteWorkspaceMemberSchema = z.object({
   workspaceId: z.string().min(1),
-  email: z.string().email("Email inválido"),
+  email: inviteEmail,
   role: z.enum(["admin", "member", "viewer"]).default("member"),
 });
 

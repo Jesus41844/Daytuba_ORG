@@ -22,6 +22,7 @@ import { mapTask } from "@/db/mappers";
 import { projectMembers, projects, tasks, users, workspaceMembers } from "@/db/schema";
 import type { Task } from "@/types";
 import { requireSession, type AuthUser } from "@/lib/auth/session";
+import { dateKey, parseAppDate } from "@/lib/dates";
 import { getActiveWorkspaceId } from "@/lib/active-workspace";
 import {
   buildTaskVisibility,
@@ -216,8 +217,7 @@ export async function getPendingBadgeCount(): Promise<number> {
   const accessibleProjects = await getAccessibleProjectIds(session);
   const activeWorkspaceId = await getActiveWorkspaceId();
 
-  const endOfToday = new Date();
-  endOfToday.setHours(23, 59, 59, 999);
+  const endOfToday = parseAppDate(dateKey(), { endOfDay: true })!;
 
   const visibilityCondition = await buildWorkspaceVisibility(
     session,

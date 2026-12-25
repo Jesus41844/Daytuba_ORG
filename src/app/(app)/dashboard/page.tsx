@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { startOfWeek } from "date-fns";
 import {
   AlertTriangle,
   CalendarClock,
@@ -14,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { getSession } from "@/lib/auth/session";
+import { dateKey, startOfAppWeek } from "@/lib/dates";
 import { getActiveWorkspaceId } from "@/lib/active-workspace";
 import { getUserTasks, getOverdueTasks } from "@/features/tasks/queries";
 import { getUserCategories } from "@/features/categories/queries";
@@ -53,12 +53,13 @@ export default async function DashboardPage() {
     getUserCategories(),
   ]);
 
-  const today = new Date().toISOString().slice(0, 10);
-  const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
+  const today = dateKey();
+  const weekStart = startOfAppWeek();
 
   const dueTodayCount = tasks.filter(
     (task) =>
-      task.dueDate?.slice(0, 10) === today &&
+      task.dueDate &&
+      dateKey(task.dueDate) === today &&
       task.status !== "completed" &&
       task.status !== "cancelled"
   ).length;

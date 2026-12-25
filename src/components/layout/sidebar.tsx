@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import type { Project } from "@/types";
 import type { AuthUser } from "@/lib/auth/session";
 import { logout } from "@/features/auth/actions";
+import { forgetDevice } from "@/lib/push-client";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -179,6 +180,11 @@ function SidebarUser({
 }) {
   const [isPending, startTransition] = React.useTransition();
   const initials = user ? getInitials(user.displayName || user.email) : "?";
+  const signOut = () =>
+    startTransition(async () => {
+      await forgetDevice();
+      await logout();
+    });
 
   if (compact) {
     return (
@@ -211,7 +217,7 @@ function SidebarUser({
                 size="icon-sm"
                 aria-label="Cerrar sesión"
                 disabled={isPending}
-                onClick={() => startTransition(async () => void (await logout()))}
+                onClick={signOut}
               />
             }
           >
@@ -253,7 +259,7 @@ function SidebarUser({
               size="icon-sm"
               aria-label="Cerrar sesión"
               disabled={isPending}
-              onClick={() => startTransition(async () => void (await logout()))}
+              onClick={signOut}
             />
           }
         >

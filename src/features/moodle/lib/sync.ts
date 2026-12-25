@@ -3,11 +3,16 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import type { MoodleCredentialRow } from "@/db/schema";
 import { moodleCredentials, projects, tasks } from "@/db/schema";
-import { toDateOrNull } from "@/db/mappers";
 import { createNotification } from "@/features/notifications/service";
 import { decrypt } from "./crypto";
 import { MoodleClient } from "./client";
-import { moodleEventToTask, moodleCourseToProject, buildCourseMap } from "./parser";
+import {
+  buildCourseMap,
+  moodleChanges,
+  moodleCourseToProject,
+  moodleEventToTask,
+} from "./parser";
+import { parseAppDate } from "@/lib/dates";
 import { MOODLE_PLATFORMS } from "../types";
 import type { MoodleSyncResult } from "../types";
 
@@ -131,7 +136,7 @@ export async function syncMoodleCredentialRow(
         userId,
         projectId
       );
-      const newDueDate = toDateOrNull(taskData.dueDate);
+      const newDueDate = parseAppDate(taskData.dueDate);
 
       const existing = await db
         .select()
@@ -147,33 +152,29 @@ export async function syncMoodleCredentialRow(
 
       if (existing[0]) {
         const current = existing[0];
-        const dueDateChanged =
-          (current.dueDate?.getTime() ?? null) !== (newDueDate?.getTime() ?? null);
-        const titleChanged = current.title !== taskData.title;
-
-        if (current.status === "completed" || current.status === "cancelled") {
-          // La tarea ya no es accionable: solo reflejamos la fecha (para que
-          // el historial no quede desfasado) sin reabrirla ni notificar.
-          if (dueDateChanged) {
-            await db
-              .update(tasks)
-              .set({ dueDate: newDueDate, updatedAt: new Date() })
-              .where(eq(tasks.id, current.id));
-          }
-          continue;
-        }
+        const changes = moodleChanges(current, {
+          title: taskData.title,
+          description: taskData.description,
+          dueDate: newDueDate,
+        });
+        if (Object.keys(changes).length === 0) continue;
 
         await db
           .update(tasks)
-          .set({
-            title: taskData.title,
-            dueDate: newDueDate,
-            priority: taskData.priority,
-            description: taskData.description,
-            updatedAt: new Date(),
-          })
+          .set({ ...changes, updatedAt: new Date() })
           .where(eq(tasks.id, current.id));
 
+        // Ya no es accionable: se refleja el cambio, pero sin notificar.
+        if (
+          current.isArchived ||
+          current.status === "completed" ||
+          current.status === "cancelled"
+        ) {
+          continue;
+        }
+
+        const dueDateChanged = "dueDate" in changes;
+        const titleChanged = "title" in changes;
         if (dueDateChanged || titleChanged) {
           const changes = [
             dueDateChanged ? "cambió de fecha" : null,
@@ -191,9 +192,12 @@ export async function syncMoodleCredentialRow(
       } else {
         await db.insert(tasks).values({
           ...taskData,
-          startDate: toDateOrNull(taskData.startDate),
+          startDate: null,
           dueDate: newDueDate,
-          reminderAt: toDateOrNull(taskData.reminderAt),
+          reminderAt: null,
+          moodleTitle: taskData.title,
+          moodleDescription: taskData.description,
+          moodleDueDate: newDueDate,
           completedAt: null,
           sortOrder: await getNextTaskSortOrder(userId),
         });

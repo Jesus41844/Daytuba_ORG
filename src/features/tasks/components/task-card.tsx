@@ -3,9 +3,8 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { format, isBefore, startOfDay } from "date-fns";
-import { es } from "date-fns/locale";
-import { Archive, BellRing, CalendarIcon, Ellipsis, Pencil, Trash2, UserRound } from "lucide-react";
+import { Archive, ArchiveRestore, BellRing, CalendarIcon, Ellipsis, Pencil, Trash2, UserRound } from "lucide-react";
+import { formatDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 import { applyTaskStatusChange } from "@/lib/offline-queue";
-import { deleteTask, updateTask } from "../actions";
+import { deleteTask, restoreTask, updateTask } from "../actions";
 import type { Task, Category } from "@/types";
 
 type TaskCardProps = {
@@ -57,7 +56,7 @@ export function TaskCard({ task, categories = [], onEdit }: TaskCardProps) {
     Boolean(task.dueDate) &&
     status !== "completed" &&
     status !== "cancelled" &&
-    isBefore(new Date(task.dueDate!), startOfDay(new Date()));
+    new Date(task.dueDate!) < new Date();
 
   function handleToggleComplete() {
     const newStatus = status === "completed" ? "pending" : "completed";
@@ -85,16 +84,49 @@ export function TaskCard({ task, categories = [], onEdit }: TaskCardProps) {
     });
   }
 
-  function handleArchive() {
+  function handleToggleArchive() {
     startTransition(async () => {
-      await updateTask(task.id, { isArchived: true });
+      const result = task.isArchived
+        ? await restoreTask(task.id)
+        : await updateTask(task.id, { isArchived: true });
+      if (!result.success) {
+        toast.add({
+          title: task.isArchived
+            ? "No se pudo restaurar la tarea"
+            : "No se pudo archivar la tarea",
+          description: result.error,
+          type: "error",
+        });
+        return;
+      }
       router.refresh();
     });
   }
 
   function handleDelete() {
+    const question =
+      task.source === "moodle"
+        ? `¿Eliminar "${task.title}"? Es una tarea de Moodle: se archivará para que la sincronización no la vuelva a crear.`
+        : `¿Eliminar "${task.title}"? Esta acción no se puede deshacer.`;
+    if (!window.confirm(question)) return;
+
     startTransition(async () => {
-      await deleteTask(task.id);
+      const result = await deleteTask(task.id);
+      if (!result.success) {
+        toast.add({
+          title: "No se pudo eliminar la tarea",
+          description: result.error,
+          type: "error",
+        });
+        return;
+      }
+      if (task.source === "moodle") {
+        toast.add({
+          title: "Tarea archivada",
+          description: "Las tareas de Moodle se archivan para que la sincronización no las vuelva a crear.",
+          type: "success",
+        });
+      }
       router.refresh();
     });
   }
@@ -172,15 +204,20 @@ export function TaskCard({ task, categories = [], onEdit }: TaskCardProps) {
                   <Pencil />
                   Editar
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={handleArchive}>
-                  <Archive />
-                  Archivar
+                <DropdownMenuItem onClick={handleToggleArchive}>
+                  {task.isArchived ? <ArchiveRestore /> : <Archive />}
+                  {task.isArchived ? "Restaurar" : "Archivar"}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onClick={handleDelete}>
-                  <Trash2 />
-                  Eliminar
-                </DropdownMenuItem>
+                {/* Eliminar una tarea de Moodle solo la archiva: si ya lo está, no haría nada. */}
+                {!(task.source === "moodle" && task.isArchived) && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onClick={handleDelete}>
+                      <Trash2 />
+                      Eliminar
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -206,7 +243,7 @@ export function TaskCard({ task, categories = [], onEdit }: TaskCardProps) {
             )}
           >
             <CalendarIcon className="size-3" />
-            {format(new Date(task.dueDate), "d MMM yyyy", { locale: es })}
+            {formatDate(task.dueDate)}
           </span>
         )}
 
@@ -218,8 +255,12 @@ export function TaskCard({ task, categories = [], onEdit }: TaskCardProps) {
               className="flex items-center gap-1 text-xs text-muted-foreground"
             >
               <BellRing className="size-3" />
-              {format(new Date(task.reminderAt), "d MMM yyyy HH:mm", {
-                locale: es,
+              {formatDate(task.reminderAt, {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
               })}
             </span>
           )}

@@ -114,12 +114,6 @@ export function mapNotification(row: NotificationRow): AppNotification {
   };
 }
 
-export function toDateOrNull(value: string | null | undefined): Date | null {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
 export function parseTaskStatus(value: string): TaskStatus {
   const allowed: TaskStatus[] = [
     "pending",

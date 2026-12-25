@@ -5,15 +5,25 @@ export const IMAGE_MAX_SIZE_BYTES = 4 * 1024 * 1024;
 
 const BLOB_URL_RE = /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//i;
 
-export function isBlobUrl(url: string | null | undefined): boolean {
-  return typeof url === "string" && BLOB_URL_RE.test(url);
+/** El archivo está en nuestro tipo de store y dentro de la carpeta dada. */
+export function isBlobUnder(
+  url: string | null | undefined,
+  prefix: string
+): url is string {
+  return (
+    typeof url === "string" &&
+    BLOB_URL_RE.test(url) &&
+    new URL(url).pathname.startsWith(`/${prefix}`)
+  );
 }
 
+/** `prefix` es la carpeta del dueño: nunca borra un archivo ajeno. */
 export async function deleteBlobUrl(
-  url: string | null | undefined
+  url: string | null | undefined,
+  prefix: string
 ): Promise<void> {
-  if (!isBlobUrl(url)) return;
-  await del(url!).catch(() => {});
+  if (!isBlobUnder(url, prefix)) return;
+  await del(url).catch(() => {});
 }
 
 export async function putPublic(

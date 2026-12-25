@@ -5,11 +5,12 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { db } from "@/db";
-import { projectMembers, projects, taskComments, tasks, users } from "@/db/schema";
+import { taskComments, tasks, users } from "@/db/schema";
 import type { TaskComment } from "@/types";
 import { requireSession } from "@/lib/auth/session";
 import { requireTaskAccess } from "@/lib/access";
 import { sendPushNotification } from "@/lib/push";
+import { getAssignableUsers } from "@/features/tasks/queries";
 import { createNotification } from "@/features/notifications/service";
 import {
   type ActionResult,
@@ -76,24 +77,12 @@ export async function createComment(
 
     try {
       const authorName = author[0]?.displayName || session.displayName;
-      const recipientIds = new Set<string>();
-
-      if (task[0].projectId) {
-        const memberRows = await db
-          .select({ userId: projectMembers.userId })
-          .from(projectMembers)
-          .where(eq(projectMembers.projectId, task[0].projectId));
-        for (const m of memberRows) recipientIds.add(m.userId);
-
-        const ownerRows = await db
-          .select({ userId: projects.userId })
-          .from(projects)
-          .where(eq(projects.id, task[0].projectId))
-          .limit(1);
-        if (ownerRows[0]) recipientIds.add(ownerRows[0].userId);
-      } else {
-        recipientIds.add(task[0].userId);
-      }
+      // Con proyecto, avisa a quienes se les puede asignar (dueño, miembros y espacio).
+      const recipientIds = new Set(
+        task[0].projectId
+          ? (await getAssignableUsers(task[0].projectId)).map((user) => user.id)
+          : [task[0].userId]
+      );
 
       recipientIds.delete(session.uid);
 

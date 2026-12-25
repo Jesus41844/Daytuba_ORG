@@ -1,8 +1,8 @@
-import { addWeeks, format, startOfWeek, subWeeks } from "date-fns";
-import { es } from "date-fns/locale";
+import { addWeeks, subWeeks } from "date-fns";
 import { CheckCircle2, TrendingUp } from "lucide-react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatDate, startOfAppWeek } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import type { Task, TaskStatus } from "@/types";
 
@@ -22,8 +22,7 @@ const STATUS_META: {
 ];
 
 export function ProductivityPanel({ tasks }: { tasks: Task[] }) {
-  const now = new Date();
-  const thisWeekStart = startOfWeek(now, { weekStartsOn: 1 });
+  const thisWeekStart = startOfAppWeek();
 
   const weekly = Array.from({ length: WEEKS }, (_, index) => {
     const weekStart = subWeeks(thisWeekStart, WEEKS - 1 - index);
@@ -83,7 +82,7 @@ export function ProductivityPanel({ tasks }: { tasks: Task[] }) {
                     title={`${week.count} completadas`}
                   />
                   <span className="text-[10px] text-muted-foreground">
-                    {format(week.weekStart, "d MMM", { locale: es })}
+                    {formatDate(week.weekStart, { day: "numeric", month: "short" })}
                   </span>
                 </div>
               );

@@ -1,9 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { format, isBefore, startOfDay } from "date-fns";
-import { es } from "date-fns/locale";
 import { CalendarIcon, Inbox } from "lucide-react";
+import { formatDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -46,7 +45,7 @@ export function InboxList({ tasks }: InboxListProps) {
         {tasks.map((task, index) => {
           const isOverdue =
             Boolean(task.dueDate) &&
-            isBefore(new Date(task.dueDate!), startOfDay(new Date()));
+            new Date(task.dueDate!) < new Date();
 
           return (
             <button
@@ -78,9 +77,7 @@ export function InboxList({ tasks }: InboxListProps) {
                   )}
                 >
                   <CalendarIcon className="size-3" />
-                  {format(new Date(task.dueDate), "d MMM yyyy", {
-                    locale: es,
-                  })}
+                  {formatDate(task.dueDate)}
                 </span>
               )}
             </button>

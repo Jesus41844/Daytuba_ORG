@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { format } from "date-fns";
-import { es } from "date-fns/locale";
 import { CalendarIcon, GripVertical, UserRound } from "lucide-react";
+import { formatDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import type { Category, Task } from "@/types";
@@ -89,7 +88,7 @@ export function KanbanCard({
           className="flex items-center gap-1 pl-5.5 text-[11px] text-muted-foreground"
         >
           <CalendarIcon className="size-3" />
-          {format(new Date(task.dueDate), "d MMM", { locale: es })}
+          {formatDate(task.dueDate, { day: "numeric", month: "short" })}
         </span>
       )}
     </div>

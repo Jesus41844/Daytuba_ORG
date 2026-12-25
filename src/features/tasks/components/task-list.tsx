@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Plus, SquareCheckBig } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,6 +16,8 @@ type TaskListProps = {
   categories?: Category[];
   assignees?: AssignableUser[];
   autoOpen?: boolean;
+  projectId?: string;
+  canCreate?: boolean;
 };
 
 export function TaskList({
@@ -23,14 +26,17 @@ export function TaskList({
   categories = [],
   assignees = [],
   autoOpen = false,
+  projectId,
+  canCreate = true,
 }: TaskListProps) {
+  const router = useRouter();
   const [showForm, setShowForm] = useState(autoOpen);
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Tareas</h2>
-        {!showForm && (
+        {canCreate && !showForm && (
           <Button size="sm" onClick={() => setShowForm(true)}>
             <Plus data-icon="inline-start" />
             Crear tarea
@@ -38,12 +44,16 @@ export function TaskList({
         )}
       </div>
 
-      {showForm && (
+      {canCreate && showForm && (
         <CreateTaskForm
           projects={projects}
           categories={categories}
           assignees={assignees}
-          onCreated={() => setShowForm(false)}
+          defaultProjectId={projectId}
+          onCreated={() => {
+            setShowForm(false);
+            router.refresh();
+          }}
           onCancel={() => setShowForm(false)}
         />
       )}

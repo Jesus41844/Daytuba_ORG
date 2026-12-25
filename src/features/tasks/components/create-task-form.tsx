@@ -27,6 +27,7 @@ type CreateTaskFormProps = {
   projects: Project[];
   categories: Category[];
   assignees?: AssignableUser[];
+  defaultProjectId?: string;
   onCreated?: (task: Task) => void;
   onCancel?: () => void;
 };
@@ -42,6 +43,7 @@ export function CreateTaskForm({
   projects,
   categories,
   assignees: initialAssignees = [],
+  defaultProjectId,
   onCreated,
   onCancel,
 }: CreateTaskFormProps) {
@@ -56,6 +58,7 @@ export function CreateTaskForm({
     resolver: zodResolver(createTaskSchema),
     defaultValues: {
       title: "",
+      projectId: defaultProjectId,
       priority: "medium",
       recurrence: "none",
       reminderAt: "",
@@ -144,7 +147,7 @@ export function CreateTaskForm({
       assigneeId: data.assigneeId || undefined,
       description: data.description,
       startDate: data.startDate,
-      dueDate: data.dueDate,
+      dueDate: data.dueDate || undefined,
       reminderAt: data.reminderAt || undefined,
       ...(selectedCategories.length > 0 && { categories: selectedCategories }),
     };

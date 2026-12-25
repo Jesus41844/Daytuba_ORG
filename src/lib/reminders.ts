@@ -1,4 +1,8 @@
-export const DUE_WINDOW_MS = 24 * 60 * 60 * 1000;
+import { formatDate } from "@/lib/dates";
+
+// El doble del intervalo del cron diario: si se retrasa o cambia de hora no se pierden
+// recordatorios (reminder_sent_at evita duplicados).
+export const DUE_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 export type ReminderTaskSource = {
   id: string;
@@ -20,13 +24,13 @@ export function formatReminderDate(
   value: Date | null | undefined
 ): string {
   if (!value || !Number.isFinite(value.getTime())) return "";
-  return new Intl.DateTimeFormat("es-PA", {
+  return formatDate(value, {
     day: "numeric",
     month: "short",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(value);
+  });
 }
 
 export function buildReminderPayload(

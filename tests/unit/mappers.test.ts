@@ -5,20 +5,7 @@ import {
   parseTaskRecurrence,
   parseTaskSource,
   parseTaskStatus,
-  toDateOrNull,
 } from "@/db/mappers";
-
-describe("toDateOrNull", () => {
-  it("convierte string a Date", () => {
-    expect(toDateOrNull("2030-05-01")).toBeInstanceOf(Date);
-  });
-
-  it("devuelve null para null/undefined/vacío", () => {
-    expect(toDateOrNull(null)).toBeNull();
-    expect(toDateOrNull(undefined)).toBeNull();
-    expect(toDateOrNull("")).toBeNull();
-  });
-});
 
 describe("parseTaskStatus", () => {
   it("mapea estados válidos", () => {

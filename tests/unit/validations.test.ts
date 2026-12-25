@@ -80,3 +80,22 @@ describe("createTaskSchema", () => {
     ).toBe(true);
   });
 });
+
+describe("updateTaskSchema", () => {
+  it("un campo vaciado pasa a null y uno ausente no aparece", () => {
+    expect(
+      updateTaskSchema.parse({ projectId: "", description: "", dueDate: "", reminderAt: "" })
+    ).toMatchObject({ projectId: null, description: null, dueDate: null, reminderAt: null });
+    expect(updateTaskSchema.parse({ title: "x" })).not.toHaveProperty("projectId");
+  });
+
+  it("una edición parcial no reinicia prioridad ni repetición", () => {
+    expect(updateTaskSchema.parse({ title: "x" })).toEqual({ title: "x" });
+  });
+
+  it("ignora un pdfUrl enviado por el cliente", () => {
+    expect(
+      updateTaskSchema.parse({ pdfUrl: "https://a.public.blob.vercel-storage.com/x" })
+    ).not.toHaveProperty("pdfUrl");
+  });
+});

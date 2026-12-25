@@ -2,7 +2,7 @@
 
 import { useState, useTransition, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { useForm, useWatch } from "react-hook-form";
+import { useForm, useWatch, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/select";
 import { Card, CardContent } from "@/components/ui/card";
 import type { Project, Task, Category } from "@/types";
+import { dateKey, dateTimeKey } from "@/lib/dates";
 import { updateTaskSchema, type UpdateTaskInput } from "@/lib/validations";
 import { updateTask } from "../actions";
 import { getAssignableUsers, type AssignableUser } from "../queries";
@@ -78,11 +79,13 @@ export function EditTaskForm({
       priority: task.priority,
       projectId: task.projectId ?? "",
       assigneeId: task.assigneeId ?? null,
-      dueDate: task.dueDate?.slice(0, 10) ?? "",
-      startDate: task.startDate?.slice(0, 10) ?? "",
-      reminderAt: task.reminderAt?.slice(0, 16) ?? "",
+      dueDate: task.dueDate ? dateKey(task.dueDate) : "",
+      startDate: task.startDate ? dateKey(task.startDate) : "",
+      reminderAt: task.reminderAt ? dateTimeKey(task.reminderAt) : "",
     },
   });
+
+  const { dirtyFields } = form.formState;
 
   const watchedStatus = useWatch({ control: form.control, name: "status" });
   const watchedPriority = useWatch({ control: form.control, name: "priority" });
@@ -102,7 +105,7 @@ export function EditTaskForm({
         setAssignees(users);
         const current = form.getValues("assigneeId");
         if (current && !users.some((user) => user.id === current)) {
-          form.setValue("assigneeId", null);
+          form.setValue("assigneeId", null, { shouldDirty: true });
         }
       })
       .catch(() => {
@@ -150,29 +153,34 @@ export function EditTaskForm({
     setError(null);
 
     startTransition(async () => {
-      const result = await updateTask(task.id, {
-        title: data.title?.trim(),
-        description: data.description?.trim() || undefined,
-        status: data.status,
-        priority: data.priority,
-        projectId: data.projectId || undefined,
-        assigneeId: data.assigneeId || null,
-        dueDate: data.dueDate || undefined,
-        startDate: data.startDate || undefined,
-        reminderAt: data.reminderAt || undefined,
-      });
+      // Solo lo que cambió: reenviar el resto reactivaría recordatorios ya
+      // enviados y perdería la hora de las entregas de Moodle.
+      const changes = Object.fromEntries(
+        Object.entries(data).filter(
+          ([key]) => dirtyFields[key as keyof typeof dirtyFields]
+        )
+      );
+      const result = await updateTask(task.id, changes);
       if (!result.success) {
         setError(result.error);
         return;
       }
+      // Lo guardado pasa a ser la base con la que se compara el próximo cambio.
+      form.reset(form.getValues());
       router.push("/dashboard/tasks");
     });
+  }
+
+  function onInvalid(errors: FieldErrors<UpdateTaskInput>) {
+    setError(
+      Object.values(errors)[0]?.message?.toString() ?? "Revisa los campos"
+    );
   }
 
   return (
     <Card>
       <CardContent className="p-4 sm:p-6">
-        <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-4">
+        <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
             <Label htmlFor="edit-title">Título</Label>
             <Input
@@ -206,7 +214,7 @@ export function EditTaskForm({
                 value={watchedStatus}
                 disabled={readOnly}
                 onValueChange={(v) =>
-                  v && form.setValue("status", v as Task["status"])
+                  v && form.setValue("status", v as Task["status"], { shouldDirty: true })
                 }
               >
                 <SelectTrigger>
@@ -228,7 +236,7 @@ export function EditTaskForm({
                 value={watchedPriority}
                 disabled={readOnly}
                 onValueChange={(v) =>
-                  v && form.setValue("priority", v as Task["priority"])
+                  v && form.setValue("priority", v as Task["priority"], { shouldDirty: true })
                 }
               >
                 <SelectTrigger>
@@ -249,7 +257,7 @@ export function EditTaskForm({
               <Select
                 value={watchedProjectId ?? ""}
                 disabled={readOnly}
-                onValueChange={(v) => form.setValue("projectId", v ?? "")}
+                onValueChange={(v) => form.setValue("projectId", v ?? "", { shouldDirty: true })}
               >
                 <SelectTrigger>
                   <SelectValue>{selectedProjectLabel}</SelectValue>
@@ -269,7 +277,7 @@ export function EditTaskForm({
               <Select
                 value={watchedAssigneeId ?? ""}
                 disabled={readOnly}
-                onValueChange={(v) => form.setValue("assigneeId", v || null)}
+                onValueChange={(v) => form.setValue("assigneeId", v || null, { shouldDirty: true })}
               >
                 <SelectTrigger>
                   <SelectValue>{selectedAssigneeLabel}</SelectValue>

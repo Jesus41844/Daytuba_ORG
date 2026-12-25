@@ -5,18 +5,9 @@ import { revalidatePath } from "next/cache";
 
 import { db } from "@/db";
 import { scheduleBlocks, tasks } from "@/db/schema";
-import { deleteBlobUrl, isBlobUrl } from "@/lib/blob";
+import { deleteBlobUrl, isBlobUnder } from "@/lib/blob";
 import { requireSession } from "@/lib/auth/session";
 import type { ActionResult } from "@/lib/errors";
-
-function blobUrlForOwner(
-  kind: "tasks" | "schedule",
-  ownerId: string,
-  url: string
-): boolean {
-  if (!isBlobUrl(url)) return false;
-  return url.includes(`/uploads/${kind}/${ownerId}/`);
-}
 
 export async function confirmTaskPdfUpload(
   taskId: string,
@@ -35,10 +26,10 @@ export async function confirmTaskPdfUpload(
     if (!rows[0]) return { success: false, error: "La tarea no existe" };
     if (rows[0].userId !== session.uid)
       return { success: false, error: "No autorizado" };
-    if (!blobUrlForOwner("tasks", taskId, blobUrl))
+    if (!isBlobUnder(blobUrl, `uploads/tasks/${taskId}/`))
       return { success: false, error: "Ruta inválida" };
 
-    await deleteBlobUrl(rows[0].pdfUrl);
+    await deleteBlobUrl(rows[0].pdfUrl, `uploads/tasks/${taskId}/`);
 
     await db
       .update(tasks)
@@ -72,10 +63,10 @@ export async function confirmScheduleBlockPdfUpload(
     if (!rows[0]) return { success: false, error: "El bloque no existe" };
     if (rows[0].userId !== session.uid)
       return { success: false, error: "No autorizado" };
-    if (!blobUrlForOwner("schedule", blockId, blobUrl))
+    if (!isBlobUnder(blobUrl, `uploads/schedule/${blockId}/`))
       return { success: false, error: "Ruta inválida" };
 
-    await deleteBlobUrl(rows[0].pdfUrl);
+    await deleteBlobUrl(rows[0].pdfUrl, `uploads/schedule/${blockId}/`);
 
     await db
       .update(scheduleBlocks)
@@ -107,7 +98,7 @@ export async function deleteTaskPdf(taskId: string): Promise<ActionResult> {
     if (!rows[0].pdfUrl)
       return { success: false, error: "No hay PDF para eliminar" };
 
-    await deleteBlobUrl(rows[0].pdfUrl);
+    await deleteBlobUrl(rows[0].pdfUrl, `uploads/tasks/${taskId}/`);
 
     await db
       .update(tasks)
@@ -142,7 +133,7 @@ export async function deleteScheduleBlockPdf(
     if (!rows[0].pdfUrl)
       return { success: false, error: "No hay PDF para eliminar" };
 
-    await deleteBlobUrl(rows[0].pdfUrl);
+    await deleteBlobUrl(rows[0].pdfUrl, `uploads/schedule/${blockId}/`);
 
     await db
       .update(scheduleBlocks)

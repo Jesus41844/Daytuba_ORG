@@ -56,6 +56,24 @@ export const sessions = pgTable(
   (table) => [index("sessions_user_id_idx").on(table.userId)]
 );
 
+export const passwordResetTokens = pgTable(
+  "password_reset_tokens",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("password_reset_tokens_user_id_idx").on(table.userId)]
+);
+
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull(),
+  resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+});
+
 export const projects = pgTable(
   "projects",
   {
@@ -143,6 +161,11 @@ export const tasks = pgTable(
     moodlePlatform: text("moodle_platform").$type<MoodlePlatform>(),
     moodleCourseId: text("moodle_course_id"),
     moodleAssignmentId: text("moodle_assignment_id"),
+    // Último valor recibido de Moodle: distingue un cambio del profesor de
+    // una edición del usuario.
+    moodleTitle: text("moodle_title"),
+    moodleDescription: text("moodle_description"),
+    moodleDueDate: timestamp("moodle_due_date", { withTimezone: true }),
     moodleUrl: text("moodle_url"),
     reminderAt: timestamp("reminder_at", { withTimezone: true }),
     reminderSentAt: timestamp("reminder_sent_at", { withTimezone: true }),

@@ -15,7 +15,6 @@ import { createNotification } from "@/features/notifications/service";
 import {
   type ActionResult,
   AppError,
-  NotFoundError,
   ConflictError,
 } from "@/lib/errors";
 import {
@@ -60,7 +59,7 @@ export async function inviteMember(
       .limit(1);
 
     const target = userRows[0];
-    if (!target) throw new NotFoundError("No existe un usuario con ese email");
+    if (!target) throw new AppError("NOT_FOUND", "No existe un usuario con ese email", 404);
 
     if (target.id === session.uid) {
       return {

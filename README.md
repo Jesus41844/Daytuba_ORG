@@ -21,7 +21,7 @@ Plataforma de gestión de tareas para estudiantes UTP, construida con Next.js 16
 - **Tareas** — CRUD completo, estados (pending/in-progress/completed/cancelled), prioridades, fechas, horas estimadas
 - **Proyectos** — Organizar tareas en grupos, colorear, reordenar, editar/eliminar inline
 - **Categorías** — Labels multi-selección para filtrar tareas, gestión inline (crear/editar/eliminar con color)
-- **Inbox** — Vista de tareas sin proyecto asignado
+- **Inbox** — Vista de todas las tareas pendientes
 - **Dashboard** — Resumen: vencidas, completadas esta semana, para hoy
 - **Horario** — Bloques semanales + importación desde PDF
 - **Moodle sync** — Sincroniza cursos y entregas de eCampus/Campus Virtual/Virtual UTP (credenciales cifradas AES-256-GCM). Automático por cron, con aviso cuando una tarea ya importada cambia de fecha o título
@@ -115,33 +115,27 @@ push_subscriptions(id, user_id FK, endpoint UNIQUE, p256dh, auth)
 
 ## Variables de entorno
 
-Copiar `.env.example` a `.env.local` y completar:
-
-```
-# Supabase: transaction pooler (:6543) para la app, session pooler (:5432)
-# o conexión directa para migraciones con drizzle-kit.
-DATABASE_URL=postgres://postgres.<ref>:password@aws-0-<region>.pooler.supabase.com:6543/postgres?sslmode=require
-BLOB_READ_WRITE_TOKEN=<token del store de Vercel Blob>
-MOODLE_ENCRYPTION_KEY=<hex 32 bytes>   # openssl rand -hex 32
-CRON_SECRET=<hex 24 bytes>             # openssl rand -hex 24
-REMINDERS_CRON_SCHEDULE=0 14 * * *     # barrido diario en UTC (= 09:00 Panamá)
-MOODLE_SYNC_CRON_SCHEDULE=0 11 * * *   # sync de Moodle en UTC (= 06:00 Panamá)
-```
+Copiar `.env.example` a `.env.local` y completar; cada variable está explicada
+ahí. Para desarrollar basta con `DATABASE_URL` (ya viene la local) y
+`MOODLE_ENCRYPTION_KEY`; el resto activa funciones opcionales (archivos, push,
+correo, cron).
 
 ## Desarrollo
 
-Desarrollo va **contra Supabase**, la misma base que producción (el Postgres
-local en Docker quedó descartado). Trae las variables desde Vercel con
-`vercel env pull` o copia la cadena desde el dashboard de Supabase
-(Project Settings → Database → Connection string).
+Desarrollo usa **siempre una base propia**, nunca la de producción: el Postgres
+de `docker-compose.dev.yml` (puerto 5433) o un segundo proyecto de Supabase
+solo para desarrollo. No uses `vercel env pull` para desarrollar: trae las
+variables de producción. Si ya lo hiciste, revisa el `DATABASE_URL` de tu
+`.env.local`.
 
 ```bash
 # Instalar dependencias
 npm install
 
-# Aplicar migraciones
-# Ojo: usa la cadena del session pooler (:5432) o la conexión directa.
-# El transaction pooler (:6543) no soporta lo que necesita drizzle-kit.
+# Base local: postgres://utp:utp@localhost:5433/utp_tasks
+docker compose -f docker-compose.dev.yml up -d
+
+# Aplicar migraciones (a la base de DATABASE_URL)
 npm run db:migrate
 
 # Servidor de desarrollo (Turbopack)
@@ -149,6 +143,21 @@ npm run dev
 
 # Regenerar esquema tras editar src/db/schema.ts
 npm run db:generate
+```
+
+## Producción (Vercel + Supabase)
+
+- La app usa el transaction pooler (`:6543`, con `sslmode=require`); se
+  configura en las variables del proyecto en Vercel.
+- Las migraciones usan el session pooler (`:5432`) o la conexión directa: el
+  transaction pooler no soporta lo que necesita drizzle-kit.
+- Las migraciones a producción se aplican a mano y a propósito: primero copia de
+  seguridad, luego la cadena de producción solo para ese comando (sin guardarla
+  en `.env.local`).
+
+```bash
+pg_dump "<cadena de producción :5432>" > backup-$(date +%F).sql
+DATABASE_URL="<cadena de producción :5432>" npm run db:migrate
 ```
 
 ## Producción (Docker)
@@ -159,7 +168,7 @@ cp .env.example .env && $EDITOR .env
 
 # Primera vez: aplicar migraciones (sin exponer el puerto de la BD)
 docker compose up -d db
-docker compose exec -T db psql -v ON_ERROR_STOP=1 -U utp -d utp_tasks < drizzle/0000_init-selfhosted-schema.sql
+cat drizzle/*.sql | docker compose exec -T db psql -v ON_ERROR_STOP=1 -U utp -d utp_tasks
 
 # Construir y levantar todo
 docker compose up -d --build

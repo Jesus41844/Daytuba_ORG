@@ -15,6 +15,7 @@ import { EventDialog } from "@/features/events/components/event-dialog";
 import type { Category, Project, Task } from "@/types";
 import type { ScheduleBlock } from "@/features/schedule/types";
 import type { CalendarEvent } from "@/features/events/types";
+import { dateKey } from "@/lib/dates";
 import { parseDateKey } from "../lib/calendar-utils";
 
 type ViewMode = "day" | "week" | "month";
@@ -65,9 +66,9 @@ export function CalendarView({
         return false;
       if (filters.categoryId && !task.categories.includes(filters.categoryId))
         return false;
-      if (filters.from && (!task.dueDate || task.dueDate < filters.from))
+      if (filters.from && (!task.dueDate || dateKey(task.dueDate) < filters.from))
         return false;
-      if (filters.to && (!task.dueDate || task.dueDate > filters.to))
+      if (filters.to && (!task.dueDate || dateKey(task.dueDate) > filters.to))
         return false;
       return true;
     });
