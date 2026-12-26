@@ -36,6 +36,48 @@ export function getWeekDates(date: Date): Date[] {
   return dates;
 }
 
+/** Suma meses sin saltarse ninguno: 31 ene + 1 mes = 28 feb, no 3 mar. */
+export function addMonths(date: Date, months: number): Date {
+  const next = new Date(date);
+  next.setDate(1);
+  next.setMonth(next.getMonth() + months);
+  const lastDay = new Date(
+    next.getFullYear(),
+    next.getMonth() + 1,
+    0
+  ).getDate();
+  next.setDate(Math.min(date.getDate(), lastDay));
+  return next;
+}
+
+/** Reparte en columnas los bloques que coinciden, para que ninguno tape a otro. */
+export function layoutLanes<T extends { startTime: string; endTime: string }>(
+  items: T[]
+): { item: T; lane: number; lanes: number }[] {
+  const result: { item: T; lane: number; lanes: number }[] = [];
+  let group: { item: T; lane: number; lanes: number }[] = [];
+  let laneEnds: string[] = [];
+
+  function closeGroup() {
+    for (const entry of group) entry.lanes = laneEnds.length;
+    result.push(...group);
+    group = [];
+    laneEnds = [];
+  }
+
+  for (const item of [...items].sort((a, b) =>
+    a.startTime.localeCompare(b.startTime)
+  )) {
+    if (laneEnds.every((end) => end <= item.startTime)) closeGroup();
+    const free = laneEnds.findIndex((end) => end <= item.startTime);
+    const lane = free === -1 ? laneEnds.length : free;
+    laneEnds[lane] = item.endTime;
+    group.push({ item, lane, lanes: 1 });
+  }
+  closeGroup();
+  return result;
+}
+
 export function formatTime(time: string): string {
   const [hours, minutes] = time.split(":");
   const h = parseInt(hours ?? "0", 10);

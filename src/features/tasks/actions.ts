@@ -2,18 +2,21 @@
 
 import { desc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 
 import { db } from "@/db";
-import { mapTask, toDateOrNull } from "@/db/mappers";
+import { mapTask } from "@/db/mappers";
 import { tasks } from "@/db/schema";
 import type { Task } from "@/types";
-import { requireSession } from "@/lib/auth/session";
+import { requireSession, type AuthUser } from "@/lib/auth/session";
 import {
-  type ActionResult,
-  AppError,
-  NotFoundError,
-} from "@/lib/errors";
+  getProjectAccess,
+  requireTaskAccess,
+} from "@/lib/access";
+import { parseAppDate } from "@/lib/dates";
+import { getAssignableUsers } from "./queries";
+import { createNotification } from "@/features/notifications/service";
+import { toActionError, validationResult } from "@/lib/action-errors";
+import { type ActionResult, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import {
   createTaskSchema,
   updateTaskSchema,
@@ -21,23 +24,7 @@ import {
   type UpdateTaskInput,
 } from "@/lib/validations";
 
-function toActionError(error: unknown): ActionResult<never> {
-  if (error instanceof AppError) {
-    return { success: false, error: error.message };
-  }
-  console.error(error);
-  return { success: false, error: "Ocurrió un error inesperado" };
-}
-
-function validationResult(error: z.ZodError): ActionResult<never> {
-  return {
-    success: false,
-    error: "Error de validación",
-    errors: z.flattenError(error).fieldErrors as Record<string, string[]>,
-  };
-}
-
-async function findUserTask(id: string) {
+async function findUserTask(id: string, opts: { write?: boolean } = {}) {
   const session = await requireSession();
 
   const rows = await db
@@ -47,9 +34,22 @@ async function findUserTask(id: string) {
     .limit(1);
 
   const row = rows[0];
-  if (!row || row.userId !== session.uid) throw new NotFoundError("La tarea");
+  if (!row) throw new NotFoundError("La tarea");
 
-  return row;
+  await requireTaskAccess(row, { write: opts.write });
+
+  return { session, row };
+}
+
+async function requireWritableProject(
+  projectId: string,
+  session: AuthUser
+): Promise<void> {
+  const access = await getProjectAccess(projectId, session);
+  if (!access) throw new ForbiddenError("No tienes acceso a este proyecto");
+  if (!access.readWrite) {
+    throw new ForbiddenError("No tienes permisos de edición en este proyecto");
+  }
 }
 
 async function getNextSortOrder(userId: string): Promise<number> {
@@ -63,6 +63,33 @@ async function getNextSortOrder(userId: string): Promise<number> {
   return (rows[0]?.sortOrder ?? -1) + 1;
 }
 
+async function resolveAssigneeName(
+  assigneeId: string,
+  projectId: string | null
+): Promise<string | null> {
+  // Misma regla que ofrece el selector: lo que se lista es lo que se puede asignar.
+  const assignable = await getAssignableUsers(projectId);
+  return assignable.find((user) => user.id === assigneeId)?.displayName ?? null;
+}
+
+async function notifyAssignment(
+  assigneeId: string,
+  actor: AuthUser,
+  taskId: string,
+  taskTitle: string
+): Promise<void> {
+  if (assigneeId === actor.uid) return;
+  await createNotification({
+    userId: assigneeId,
+    type: "assignment",
+    title: `${actor.displayName || actor.email} te asignó una tarea`,
+    body: taskTitle,
+    url: `/dashboard/tasks/${taskId}`,
+    actorId: actor.uid,
+    actorName: actor.displayName || actor.email,
+  });
+}
+
 export async function createTask(
   data: CreateTaskInput
 ): Promise<ActionResult<Task>> {
@@ -71,6 +98,25 @@ export async function createTask(
 
     const parsed = createTaskSchema.safeParse(data);
     if (!parsed.success) return validationResult(parsed.error);
+
+    if (parsed.data.projectId) {
+      await requireWritableProject(parsed.data.projectId, session);
+    }
+
+    let assigneeName = "";
+    if (parsed.data.assigneeId) {
+      const resolved = await resolveAssigneeName(
+        parsed.data.assigneeId,
+        parsed.data.projectId ?? null
+      );
+      if (resolved === null) {
+        return {
+          success: false,
+          error: "No puedes asignar la tarea a ese usuario",
+        };
+      }
+      assigneeName = resolved;
+    }
 
     const inserted = await db
       .insert(tasks)
@@ -84,22 +130,30 @@ export async function createTask(
         priority: parsed.data.priority,
         createdById: session.uid,
         createdByName: session.displayName,
-        startDate: toDateOrNull(parsed.data.startDate ?? null),
-        dueDate: toDateOrNull(parsed.data.dueDate ?? null),
+        assigneeId: parsed.data.assigneeId ?? null,
+        assigneeName,
+        startDate: parseAppDate(parsed.data.startDate),
+        dueDate: parseAppDate(parsed.data.dueDate, { endOfDay: true }),
         estimatedHours: parsed.data.estimatedHours ?? null,
         recurrence:
           parsed.data.recurrence === "none" ? null : parsed.data.recurrence,
         sortOrder: await getNextSortOrder(session.uid),
-        reminderAt: toDateOrNull(parsed.data.reminderAt ?? null),
+        reminderAt: parseAppDate(parsed.data.reminderAt),
         categories: parsed.data.categories ?? [],
         source: "manual",
       })
       .returning();
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/inbox");
-    revalidatePath("/dashboard");
+    if (parsed.data.assigneeId) {
+      await notifyAssignment(
+        parsed.data.assigneeId,
+        session,
+        inserted[0]!.id,
+        inserted[0]!.title
+      );
+    }
+
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapTask(inserted[0]!) };
   } catch (error) {
     return toActionError(error);
@@ -114,9 +168,35 @@ export async function updateTask(
     const parsed = updateTaskSchema.safeParse(data);
     if (!parsed.success) return validationResult(parsed.error);
 
-    await findUserTask(id);
+    const { row: existing, session } = await findUserTask(id, { write: true });
 
     const values: Partial<typeof tasks.$inferInsert> = {};
+
+    if (parsed.data.projectId) {
+      await requireWritableProject(parsed.data.projectId, session);
+    }
+
+    if (parsed.data.assigneeId !== undefined) {
+      if (parsed.data.assigneeId === null) {
+        values.assigneeId = null;
+        values.assigneeName = "";
+      } else {
+        const name = await resolveAssigneeName(
+          parsed.data.assigneeId,
+          parsed.data.projectId !== undefined
+            ? parsed.data.projectId
+            : existing.projectId
+        );
+        if (name === null) {
+          return {
+            success: false,
+            error: "No puedes asignar la tarea a ese usuario",
+          };
+        }
+        values.assigneeId = parsed.data.assigneeId;
+        values.assigneeName = name;
+      }
+    }
 
     if (parsed.data.title !== undefined) values.title = parsed.data.title;
     if (parsed.data.description !== undefined)
@@ -126,9 +206,9 @@ export async function updateTask(
     if (parsed.data.priority !== undefined)
       values.priority = parsed.data.priority;
     if (parsed.data.startDate !== undefined)
-      values.startDate = toDateOrNull(parsed.data.startDate ?? null);
+      values.startDate = parseAppDate(parsed.data.startDate);
     if (parsed.data.dueDate !== undefined)
-      values.dueDate = toDateOrNull(parsed.data.dueDate ?? null);
+      values.dueDate = parseAppDate(parsed.data.dueDate, { endOfDay: true });
     if (parsed.data.estimatedHours !== undefined)
       values.estimatedHours = parsed.data.estimatedHours ?? null;
     if (parsed.data.parentId !== undefined)
@@ -148,12 +228,10 @@ export async function updateTask(
       values.actualHours = parsed.data.actualHours ?? null;
     if (parsed.data.categories !== undefined)
       values.categories = parsed.data.categories;
-    if (parsed.data.pdfUrl !== undefined)
-      values.pdfUrl = parsed.data.pdfUrl ?? null;
-    if (parsed.data.pdfName !== undefined)
-      values.pdfName = parsed.data.pdfName ?? null;
-    if (parsed.data.reminderAt !== undefined)
-      values.reminderAt = toDateOrNull(parsed.data.reminderAt ?? null);
+    if (parsed.data.reminderAt !== undefined) {
+      values.reminderAt = parseAppDate(parsed.data.reminderAt);
+      values.reminderSentAt = null;
+    }
 
     values.updatedAt = new Date();
 
@@ -163,11 +241,19 @@ export async function updateTask(
       .where(eq(tasks.id, id))
       .returning();
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath(`/dashboard/tasks/${id}`);
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/inbox");
-    revalidatePath("/dashboard");
+    if (
+      parsed.data.assigneeId &&
+      parsed.data.assigneeId !== existing.assigneeId
+    ) {
+      await notifyAssignment(
+        parsed.data.assigneeId,
+        session,
+        id,
+        updated[0]!.title
+      );
+    }
+
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapTask(updated[0]!) };
   } catch (error) {
     return toActionError(error);
@@ -176,13 +262,18 @@ export async function updateTask(
 
 export async function deleteTask(id: string): Promise<ActionResult> {
   try {
-    await findUserTask(id);
-    await db.delete(tasks).where(eq(tasks.id, id));
+    const { row } = await findUserTask(id, { write: true });
+    if (row.moodleAssignmentId) {
+      // Si se borra la fila, el próximo sync la vuelve a crear.
+      await db
+        .update(tasks)
+        .set({ isArchived: true, updatedAt: new Date() })
+        .where(eq(tasks.id, id));
+    } else {
+      await db.delete(tasks).where(eq(tasks.id, id));
+    }
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/inbox");
-    revalidatePath("/dashboard");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: undefined };
   } catch (error) {
     return toActionError(error);
@@ -191,10 +282,20 @@ export async function deleteTask(id: string): Promise<ActionResult> {
 
 export async function updateTaskStatus(
   id: string,
-  status: Task["status"]
+  status: Task["status"],
+  expectedUpdatedAt?: string
 ): Promise<ActionResult<Task>> {
   try {
-    await findUserTask(id);
+    const { row: existing } = await findUserTask(id, { write: true });
+
+    if (
+      expectedUpdatedAt &&
+      existing.updatedAt.toISOString() !== expectedUpdatedAt
+    ) {
+      throw new ConflictError(
+        "Esta tarea cambió en el servidor desde tu última edición."
+      );
+    }
 
     const updated = await db
       .update(tasks)
@@ -206,9 +307,7 @@ export async function updateTaskStatus(
       .where(eq(tasks.id, id))
       .returning();
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath(`/dashboard/tasks/${id}`);
-    revalidatePath("/dashboard");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapTask(updated[0]!) };
   } catch (error) {
     return toActionError(error);
@@ -217,7 +316,7 @@ export async function updateTaskStatus(
 
 export async function restoreTask(id: string): Promise<ActionResult<Task>> {
   try {
-    await findUserTask(id);
+    await findUserTask(id, { write: true });
 
     const updated = await db
       .update(tasks)
@@ -225,11 +324,7 @@ export async function restoreTask(id: string): Promise<ActionResult<Task>> {
       .where(eq(tasks.id, id))
       .returning();
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath("/dashboard/tasks/archived");
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/inbox");
-    revalidatePath("/dashboard");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapTask(updated[0]!) };
   } catch (error) {
     return toActionError(error);

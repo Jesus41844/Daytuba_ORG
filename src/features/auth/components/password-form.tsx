@@ -1,5 +1,6 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -44,10 +45,12 @@ export function PasswordForm() {
   async function onSubmit(data: PasswordInput) {
     setIsPending(true);
     try {
-      const result = await changePassword({
-        currentPassword: data.currentPassword,
-        newPassword: data.newPassword,
-      });
+      const result = await attempt(
+        changePassword({
+          currentPassword: data.currentPassword,
+          newPassword: data.newPassword,
+        })
+      );
 
       if (result.success) {
         toast.add({
@@ -69,7 +72,10 @@ export function PasswordForm() {
   }
 
   return (
-    <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-4">
+    <form
+      onSubmit={form.handleSubmit(onSubmit)}
+      className="flex flex-col gap-4"
+    >
       <div className="flex flex-col gap-2">
         <Label htmlFor="current-password">Contraseña actual</Label>
         <Input

@@ -1,28 +1,21 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { dateKey } from "@/lib/dates";
 import { cn } from "@/lib/utils";
-import type { Task } from "@/types";
-import type { ScheduleBlock } from "@/features/schedule/types";
+import type { TaskSummary } from "@/types";
 import type { CalendarEvent } from "@/features/events/types";
 import { DAY_NAMES_SHORT } from "@/features/schedule/types";
 import { localDateKey, isToday, PRIORITY_ORDER } from "../lib/calendar-utils";
-
-const PRIORITY_COLORS: Record<Task["priority"], string> = {
-  urgent: "bg-red-500",
-  high: "bg-orange-400",
-  medium: "bg-blue-500",
-  low: "bg-muted-foreground/30",
-};
+import { CalendarTask } from "./calendar-task";
 
 type MonthViewProps = {
   currentDate: Date;
-  tasks: Task[];
-  scheduleBlocks: ScheduleBlock[];
+  tasks: TaskSummary[];
   events: CalendarEvent[];
-  onDayClick?: (date: Date) => void;
-  onEventClick?: (event: CalendarEvent) => void;
+  onDayClick: (date: Date) => void;
+  onCellClick: (date: Date) => void;
+  onEventClick: (event: CalendarEvent) => void;
 };
 
 type CellData = {
@@ -31,8 +24,7 @@ type CellData = {
   isCurrentMonth: boolean;
   isWeekend: boolean;
   today: boolean;
-  tasks: Task[];
-  scheduleBlocks: ScheduleBlock[];
+  tasks: TaskSummary[];
   events: CalendarEvent[];
 };
 
@@ -41,12 +33,11 @@ const MAX_VISIBLE = 3;
 export function MonthView({
   currentDate,
   tasks,
-  scheduleBlocks,
   events,
   onDayClick,
+  onCellClick,
   onEventClick,
 }: MonthViewProps) {
-  const router = useRouter();
   const [expandedDay, setExpandedDay] = useState<string | null>(null);
 
   const cells = useMemo((): CellData[] => {
@@ -57,20 +48,13 @@ export function MonthView({
     const startDate = new Date(firstDay);
     startDate.setDate(startDate.getDate() - startDow);
 
-    const taskMap = new Map<string, Task[]>();
+    const taskMap = new Map<string, TaskSummary[]>();
     for (const t of tasks) {
       if (!t.dueDate) continue;
-      const k = t.dueDate.slice(0, 10);
+      const k = dateKey(t.dueDate);
       const arr = taskMap.get(k);
       if (arr) arr.push(t);
       else taskMap.set(k, [t]);
-    }
-
-    const scheduleMap = new Map<number, ScheduleBlock[]>();
-    for (const b of scheduleBlocks) {
-      const arr = scheduleMap.get(b.dayOfWeek);
-      if (arr) arr.push(b);
-      else scheduleMap.set(b.dayOfWeek, [b]);
     }
 
     const eventMapByDate = new Map<string, CalendarEvent[]>();
@@ -108,13 +92,12 @@ export function MonthView({
             (PRIORITY_ORDER[a.priority] ?? 4) -
             (PRIORITY_ORDER[b.priority] ?? 4)
         ),
-        scheduleBlocks: scheduleMap.get(dow) ?? [],
         events: dayEvents,
       });
       cursor.setDate(cursor.getDate() + 1);
     }
     return result;
-  }, [currentDate, tasks, scheduleBlocks, events]);
+  }, [currentDate, tasks, events]);
 
   const weeks = useMemo(() => {
     const result: CellData[][] = [];
@@ -123,16 +106,6 @@ export function MonthView({
     }
     return result;
   }, [cells]);
-
-  function handleDayClick(date: Date) {
-    if (onDayClick) onDayClick(date);
-    else {
-      const y = date.getFullYear();
-      const m = String(date.getMonth() + 1).padStart(2, "0");
-      const d = String(date.getDate()).padStart(2, "0");
-      router.push(`/dashboard/calendar?date=${y}-${m}-${d}`);
-    }
-  }
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -143,7 +116,7 @@ export function MonthView({
             className={cn(
               "py-2.5 text-center text-[11px] font-semibold uppercase tracking-wider",
               i === 0 || i === 6
-                ? "text-muted-foreground/60"
+                ? "text-muted-foreground"
                 : "text-muted-foreground"
             )}
           >
@@ -152,7 +125,7 @@ export function MonthView({
         ))}
       </div>
 
-      <div className="flex-1 min-h-0 grid grid-rows-[repeat(auto-fill,1fr)]">
+      <div className="flex-1 min-h-0 grid auto-rows-[minmax(5.5rem,1fr)] overflow-y-auto">
         {weeks.map((week, wi) => (
           <div
             key={wi}
@@ -161,27 +134,37 @@ export function MonthView({
             {week.map((cell) => {
               const isExpanded = expandedDay === cell.key;
               const allItems = [
-                ...cell.events.map((e) => ({ type: "event" as const, data: e })),
+                ...cell.events.map((e) => ({
+                  type: "event" as const,
+                  data: e,
+                })),
                 ...cell.tasks.map((t) => ({ type: "task" as const, data: t })),
               ];
-              const visible = isExpanded ? allItems : allItems.slice(0, MAX_VISIBLE);
+              const visible = isExpanded
+                ? allItems
+                : allItems.slice(0, MAX_VISIBLE);
               const hiddenCount = allItems.length - MAX_VISIBLE;
 
               return (
                 <div
                   key={cell.key}
+                  onClick={() => onCellClick(cell.date)}
                   className={cn(
-                    "relative flex flex-col border-r border-border/40 last:border-r-0 min-h-0 overflow-hidden transition-colors",
+                    "relative flex flex-col border-r border-border/40 last:border-r-0 min-h-0 cursor-pointer overflow-hidden transition-colors hover:bg-muted/40",
                     !cell.isCurrentMonth && "bg-muted/20",
                     cell.isWeekend && cell.isCurrentMonth && "bg-muted/[0.15]",
                     cell.today && "bg-primary/[0.04]"
                   )}
                 >
                   <button
-                    onClick={() => handleDayClick(cell.date)}
-                    className="flex items-start justify-between px-1.5 pt-1 pb-0.5"
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDayClick(cell.date);
+                    }}
+                    aria-label={`Ver el ${cell.date.toLocaleDateString("es-PA", { day: "numeric", month: "long" })}`}
+                    className="self-end px-1.5 pt-1 pb-0.5"
                   >
-                    <span />
                     <span
                       className={cn(
                         "inline-flex items-center justify-center text-xs font-medium w-7 h-7 rounded-full transition-colors",
@@ -189,21 +172,21 @@ export function MonthView({
                           ? "bg-primary text-primary-foreground font-bold"
                           : cell.isCurrentMonth
                             ? "text-foreground/80 hover:bg-muted"
-                            : "text-muted-foreground/50"
+                            : "text-muted-foreground"
                       )}
                     >
                       {cell.date.getDate()}
                     </span>
                   </button>
 
-                  <div className="flex-1 flex flex-col gap-px px-1 pb-1 min-h-0 overflow-hidden">
+                  <div className="flex-1 flex flex-col gap-px px-1 pb-1 min-h-0 overflow-y-auto">
                     {visible.map((item) =>
                       item.type === "event" ? (
                         <button
                           key={`e-${item.data.id}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            onEventClick?.(item.data);
+                            onEventClick(item.data);
                           }}
                           className="flex items-center rounded-md px-1.5 py-0.5 min-w-0 text-left transition-opacity hover:opacity-80"
                           style={{ backgroundColor: item.data.color }}
@@ -213,24 +196,10 @@ export function MonthView({
                           </span>
                         </button>
                       ) : (
-                        <div
+                        <CalendarTask
                           key={`t-${item.data.id}`}
-                          className={cn(
-                            "flex items-center rounded-md px-1.5 py-0.5 min-w-0",
-                            PRIORITY_COLORS[item.data.priority]
-                          )}
-                        >
-                          <span
-                            className={cn(
-                              "text-[11px] font-medium leading-tight truncate",
-                              item.data.priority === "low"
-                                ? "text-foreground/70"
-                                : "text-white"
-                            )}
-                          >
-                            {item.data.title}
-                          </span>
-                        </div>
+                          task={item.data}
+                        />
                       )
                     )}
 

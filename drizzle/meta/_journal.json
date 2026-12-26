@@ -15,6 +15,62 @@
       "when": 1789387917399,
       "tag": "0001_certain_warhawk",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1789587229865,
+      "tag": "0002_collaboration",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1789676061069,
+      "tag": "0003_special_sabra",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1789733017959,
+      "tag": "0004_short_bruce_banner",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1789765925358,
+      "tag": "0005_plain_polaris",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798168864050,
+      "tag": "0006_moodle_baseline_y_fechas_panama",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798170283368,
+      "tag": "0007_acceso",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798172875889,
+      "tag": "0008_roles_e_invitaciones",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798249774530,
+      "tag": "0009_claves_api",
+      "breakpoints": true
     }
   ]
 }

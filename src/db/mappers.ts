@@ -1,5 +1,12 @@
-import type { CategoryRow, ProjectRow, TaskRow } from "@/db/schema";
 import type {
+  CategoryRow,
+  NotificationRow,
+  ProjectRow,
+  TaskRow,
+  WorkspaceRow,
+} from "@/db/schema";
+import type {
+  AppNotification,
   Category,
   MoodlePlatform,
   Project,
@@ -8,6 +15,7 @@ import type {
   TaskRecurrence,
   TaskSource,
   TaskStatus,
+  Workspace,
 } from "@/types";
 
 function toIso(value: Date | null | undefined): string | null {
@@ -26,6 +34,8 @@ export function mapTask(row: TaskRow): Task {
     priority: row.priority,
     createdById: row.createdById,
     createdByName: row.createdByName,
+    assigneeId: row.assigneeId,
+    assigneeName: row.assigneeName,
     startDate: toIso(row.startDate),
     dueDate: toIso(row.dueDate),
     estimatedHours: row.estimatedHours,
@@ -61,6 +71,19 @@ export function mapProject(row: ProjectRow): Project {
     moodleCourseId: row.moodleCourseId,
     moodlePlatform: row.moodlePlatform ?? null,
     moodleUrl: row.moodleUrl,
+    workspaceId: row.workspaceId ?? null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function mapWorkspace(row: WorkspaceRow): Workspace {
+  return {
+    id: row.id,
+    name: row.name,
+    icon: row.icon,
+    color: row.color,
+    createdBy: row.createdBy ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -76,10 +99,19 @@ export function mapCategory(row: CategoryRow): Category {
   };
 }
 
-export function toDateOrNull(value: string | null | undefined): Date | null {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
+export function mapNotification(row: NotificationRow): AppNotification {
+  return {
+    id: row.id,
+    userId: row.userId,
+    type: row.type as AppNotification["type"],
+    title: row.title,
+    body: row.body,
+    url: row.url,
+    actorId: row.actorId,
+    actorName: row.actorName,
+    readAt: toIso(row.readAt),
+    createdAt: row.createdAt.toISOString(),
+  };
 }
 
 export function parseTaskStatus(value: string): TaskStatus {

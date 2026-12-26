@@ -27,9 +27,36 @@ export function ThemeToggle({ className }: { className?: string }) {
       size="icon"
       onClick={cycle}
       aria-label={label}
+      title={label}
       className={className}
     >
-      <Icon className="size-4" />
+      {/* La clave reinicia la animación al cambiar de tema. */}
+      <Icon key={theme} className="motion-safe:animate-in motion-safe:spin-in-90 motion-safe:fade-in motion-safe:duration-300" />
     </Button>
+  );
+}
+
+const THEMES = [
+  { value: "light", label: "Claro", icon: Sun },
+  { value: "dark", label: "Oscuro", icon: Moon },
+  { value: "system", label: "Sistema", icon: Monitor },
+] as const;
+
+export function ThemeSelector() {
+  const { theme, setTheme } = useTheme();
+
+  return (
+    <div role="group" aria-label="Tema" className="flex flex-wrap gap-2">
+      {THEMES.map(({ value, label, icon: Icon }) => (
+        <Button
+          key={value}
+          variant={theme === value ? "default" : "outline"}
+          aria-pressed={theme === value}
+          onClick={() => setTheme(value)}
+        >
+          <Icon /> {label}
+        </Button>
+      ))}
+    </div>
   );
 }

@@ -1,14 +1,17 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
-import type { Category, Task, TaskStatus } from "@/types";
-import { updateTaskStatus } from "../actions";
+import type { Category, TaskSummary, TaskStatus } from "@/types";
+import { toast } from "@/components/ui/toast";
+import { applyTaskStatusChange } from "@/lib/offline-queue";
 import { KanbanCard } from "./kanban-card";
+import { ShowMoreButton } from "./show-more";
+
+const PER_COLUMN = 20;
 
 type KanbanBoardProps = {
-  tasks: Task[];
+  tasks: TaskSummary[];
   categories?: Category[];
 };
 
@@ -21,12 +24,36 @@ const STATUS_COLUMNS: { value: TaskStatus; label: string; color: string }[] = [
 ];
 
 export function KanbanBoard({ tasks, categories = [] }: KanbanBoardProps) {
-  const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
   const [dragOverStatus, setDragOverStatus] = useState<TaskStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [statusOverrides, setStatusOverrides] = useState<
+    Record<string, { status: TaskStatus; updatedAt: string }>
+  >({});
 
-  function handleDragStart(e: React.DragEvent, task: Task) {
+  const [limits, setLimits] = useState<Partial<Record<TaskStatus, number>>>({});
+  // Lo soltado sigue a la vista aunque su columna esté topada.
+  const [movedIds, setMovedIds] = useState<ReadonlySet<string>>(new Set());
+
+  function clearOverride(taskId: string, status: TaskStatus) {
+    setStatusOverrides((prev) => {
+      // Si ya se movió otra vez, manda ese movimiento.
+      if (prev[taskId]?.status !== status) return prev;
+      const next = { ...prev };
+      delete next[taskId];
+      return next;
+    });
+  }
+
+  function effectiveStatus(task: TaskSummary): TaskStatus {
+    const override = statusOverrides[task.id];
+    // Si la tarea cambió en el servidor, vale lo que diga el servidor.
+    return override?.updatedAt === task.updatedAt
+      ? override.status
+      : task.status;
+  }
+
+  function handleDragStart(e: React.DragEvent, task: TaskSummary) {
     e.dataTransfer.setData("text/plain", task.id);
     e.dataTransfer.effectAllowed = "move";
   }
@@ -42,15 +69,36 @@ export function KanbanBoard({ tasks, categories = [] }: KanbanBoardProps) {
     setDragOverStatus(null);
     const taskId = e.dataTransfer.getData("text/plain");
     if (!taskId) return;
+    const task = tasks.find((t) => t.id === taskId);
+    if (task) moveTask(task, status);
+  }
+
+  function moveTask(task: TaskSummary, status: TaskStatus) {
+    if (effectiveStatus(task) === status) return;
+    const taskId = task.id;
 
     setError(null);
+    setMovedIds((prev) => new Set(prev).add(taskId));
+    setStatusOverrides((prev) => ({
+      ...prev,
+      [taskId]: { status, updatedAt: task.updatedAt },
+    }));
+
     startTransition(async () => {
-      const result = await updateTaskStatus(taskId, status);
-      if (!result.success) {
-        setError(result.error);
-        return;
+      const outcome = await applyTaskStatusChange(task, status);
+      if (outcome.outcome === "applied") {
+        // En transición: se suelta a la vez que llegan los datos nuevos, sin parpadeo.
+        startTransition(() => clearOverride(taskId, status));
+      } else if (outcome.outcome === "queued") {
+        toast.add({
+          title: "Cambio guardado sin conexión",
+          description: "Se sincronizará cuando vuelva la conexión.",
+          type: "warning",
+        });
+      } else {
+        clearOverride(taskId, status);
+        setError(outcome.message);
       }
-      router.refresh();
     });
   }
 
@@ -59,8 +107,14 @@ export function KanbanBoard({ tasks, categories = [] }: KanbanBoardProps) {
       {error && <p className="text-xs text-destructive">{error}</p>}
       <div className="flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {STATUS_COLUMNS.map((column) => {
-          const columnTasks = tasks.filter((t) => t.status === column.value);
+          const columnTasks = tasks.filter(
+            (t) => effectiveStatus(t) === column.value
+          );
           const isOver = dragOverStatus === column.value;
+          const limit = limits[column.value] ?? PER_COLUMN;
+          const visible = columnTasks.filter(
+            (t, index) => index < limit || movedIds.has(t.id)
+          );
 
           return (
             <div
@@ -74,8 +128,7 @@ export function KanbanBoard({ tasks, categories = [] }: KanbanBoardProps) {
               onDrop={(e) => handleDrop(e, column.value)}
               className={cn(
                 "flex w-72 shrink-0 flex-col gap-2 rounded-2xl bg-muted/40 p-2.5 transition-colors",
-                isOver && "bg-primary/5 ring-2 ring-primary/40",
-                isPending && "pointer-events-none opacity-60"
+                isOver && "bg-primary/5 ring-2 ring-primary/40"
               )}
             >
               <div className="flex items-center gap-2 px-1.5 pt-1">
@@ -92,14 +145,25 @@ export function KanbanBoard({ tasks, categories = [] }: KanbanBoardProps) {
               </div>
 
               <div className="flex flex-col gap-2">
-                {columnTasks.map((task) => (
+                {visible.map((task) => (
                   <KanbanCard
                     key={task.id}
                     task={task}
                     categories={categories}
                     onDragStart={handleDragStart}
+                    onMove={moveTask}
                   />
                 ))}
+                <ShowMoreButton
+                  shown={visible.length}
+                  total={columnTasks.length}
+                  onClick={() =>
+                    setLimits((prev) => ({
+                      ...prev,
+                      [column.value]: limit + PER_COLUMN,
+                    }))
+                  }
+                />
               </div>
             </div>
           );

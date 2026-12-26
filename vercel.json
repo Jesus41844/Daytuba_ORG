@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": { "deploymentEnabled": { "fix/revision-integral": false } },
+  "crons": [
+    {
+      "path": "/api/cron/reminders",
+      "schedule": "0 14 * * *"
+    },
+    {
+      "path": "/api/cron/moodle-sync",
+      "schedule": "0 11 * * *"
+    }
+  ]
+}

@@ -13,19 +13,8 @@ import { toast } from "@/components/ui/toast";
 
 import { useRegister } from "../hooks";
 
-function SubmitButton() {
-  const { pending } = useRegister();
-
-  return (
-    <Button type="submit" className="w-full" disabled={pending}>
-      {pending && <Loader2 className="animate-spin" aria-hidden="true" />}
-      Crear cuenta
-    </Button>
-  );
-}
-
 export function RegisterForm() {
-  const { register } = useRegister();
+  const { register, pending } = useRegister();
 
   const form = useForm<RegisterInput>({
     resolver: zodResolver(registerSchema),
@@ -116,7 +105,10 @@ export function RegisterForm() {
             </p>
           )}
         </div>
-        <SubmitButton />
+        <Button type="submit" className="w-full" disabled={pending}>
+          {pending && <Loader2 className="animate-spin" aria-hidden="true" />}
+          Crear cuenta
+        </Button>
       </form>
       <p className="text-center text-sm text-muted-foreground">
         ¿Ya tienes una cuenta?{" "}

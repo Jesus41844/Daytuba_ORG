@@ -43,3 +43,8 @@ export const SCHEDULE_COLORS = [
   "#ad1457",
   "#4e3524",
 ] as const;
+
+// Viaja en una server action, que admite hasta 5 MB (next.config.ts): por
+// encima, la petición se corta antes de poder explicar el motivo.
+export const SCHEDULE_PDF_MAX_BYTES = 4 * 1024 * 1024;
+export const SCHEDULE_PDF_TOO_BIG = "El PDF del horario no puede superar 4 MB";

@@ -7,5 +7,10 @@ export const metadata: Metadata = {
 };
 
 export default function LoginPage() {
-  return <LoginForm />;
+  return (
+    <>
+      <h1 className="mb-4 text-xl font-semibold">Entrar</h1>
+      <LoginForm />
+    </>
+  );
 }

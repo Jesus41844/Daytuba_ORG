@@ -29,6 +29,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+.dev.log
 
 # env files
 .env
@@ -51,6 +52,7 @@ scripts/migration-data.json
 
 # backups de base de datos (contienen datos sensibles)
 /backup-*.sql
+.env*
 
 # skills de andamiaje de agente: no son parte de la app
 /.agents/skills/firebase-*

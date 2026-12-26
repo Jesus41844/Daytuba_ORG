@@ -1,35 +1,44 @@
-"use server";
-
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne, type SQL } from "drizzle-orm";
 
 import { db } from "@/db";
 import { mapProject } from "@/db/mappers";
 import { projects } from "@/db/schema";
 import type { Project } from "@/types";
 import { requireSession } from "@/lib/auth/session";
+import { accessibleProject, inWorkspace } from "@/lib/access";
 
-export async function getUserProjects(): Promise<Project[]> {
-  const session = await requireSession();
-
+async function selectProjects(
+  userId: string,
+  filter?: SQL
+): Promise<Project[]> {
   const rows = await db
     .select()
     .from(projects)
-    .where(eq(projects.userId, session.uid))
+    .where(and(accessibleProject(userId), filter))
     .orderBy(asc(projects.sortOrder), asc(projects.createdAt));
 
   return rows.map(mapProject);
 }
 
+export async function getUserProjects(): Promise<Project[]> {
+  const session = await requireSession();
+  return selectProjects(session.uid);
+}
+
+export async function getProjectsByWorkspace(
+  workspaceId: string | null
+): Promise<Project[]> {
+  const session = await requireSession();
+  return selectProjects(session.uid, inWorkspace(workspaceId));
+}
+
+export async function getSharedProjects(): Promise<Project[]> {
+  const session = await requireSession();
+  return selectProjects(session.uid, ne(projects.userId, session.uid));
+}
+
 export async function getProjectById(id: string): Promise<Project | null> {
   const session = await requireSession();
-
-  const rows = await db
-    .select()
-    .from(projects)
-    .where(eq(projects.id, id))
-    .limit(1);
-
-  const row = rows[0];
-  if (!row || row.userId !== session.uid) return null;
-  return mapProject(row);
+  const [project] = await selectProjects(session.uid, eq(projects.id, id));
+  return project ?? null;
 }

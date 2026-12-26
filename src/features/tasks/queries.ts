@@ -2,97 +2,141 @@
 
 import {
   and,
+  arrayContains,
   asc,
+  count,
   desc,
   eq,
-  gt,
-  ilike,
-  or,
-  lt,
-  notInArray,
   isNotNull,
+  lte,
+  notInArray,
+  or,
+  sql,
+  type Column,
+  type SQL,
 } from "drizzle-orm";
 
 import { db } from "@/db";
 import { mapTask } from "@/db/mappers";
-import { tasks } from "@/db/schema";
+import {
+  projectMembers,
+  projects,
+  tasks,
+  users,
+  workspaceMembers,
+} from "@/db/schema";
 import type { Task } from "@/types";
 import { requireSession } from "@/lib/auth/session";
-
-const REMINDER_WINDOW_MS = 10 * 60 * 1000;
+import { dateKey, parseAppDate } from "@/lib/dates";
+import { getActiveWorkspaceId } from "@/lib/active-workspace";
+import {
+  canAccessTask,
+  getProjectAccess,
+  getTaskRow,
+  visibleTask,
+} from "@/lib/access";
 
 export type TaskFilters = {
   projectId?: string;
   status?: Task["status"];
   priority?: Task["priority"];
   categoryId?: string;
+  assigneeId?: string;
+  workspaceId?: string | null;
+  search?: string;
+  limit?: number;
 };
 
-export async function getUserTasks(
-  filters?: TaskFilters
-): Promise<Task[]> {
+export type AssignableUser = {
+  id: string;
+  displayName: string;
+  email: string;
+  photoUrl: string | null;
+};
+
+const isDone = sql`(${tasks.status} in ('completed', 'cancelled'))`;
+
+/** Minúsculas y sin tildes, para que "capitulo" encuentre "Capítulo". */
+function unaccent(value: SQL | Column) {
+  return sql`translate(lower(${value}), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunaeiouun')`;
+}
+
+export async function getUserTasks(filters: TaskFilters = {}): Promise<Task[]> {
   const session = await requireSession();
-
-  const conditions = [
-    eq(tasks.userId, session.uid),
-    eq(tasks.isArchived, false),
-  ];
-
-  if (filters?.projectId) {
-    conditions.push(eq(tasks.projectId, filters.projectId));
-  }
-  if (filters?.status) {
-    conditions.push(eq(tasks.status, filters.status));
-  }
-  if (filters?.priority) {
-    conditions.push(eq(tasks.priority, filters.priority));
-  }
-
-  let rows = await db
+  // Los comodines de LIKE (barra, % y _) se buscan tal cual.
+  const search = filters.search?.trim().replace(/[\\%_]/g, "\\$&");
+  const pattern = search && unaccent(sql`${`%${search}%`}`);
+  const query = db
     .select()
     .from(tasks)
-    .where(and(...conditions))
-    .orderBy(asc(tasks.sortOrder), desc(tasks.createdAt));
+    .where(
+      and(
+        visibleTask(session.uid, filters.workspaceId),
+        eq(tasks.isArchived, false),
+        filters.projectId ? eq(tasks.projectId, filters.projectId) : undefined,
+        filters.status ? eq(tasks.status, filters.status) : undefined,
+        filters.priority ? eq(tasks.priority, filters.priority) : undefined,
+        filters.assigneeId
+          ? eq(tasks.assigneeId, filters.assigneeId)
+          : undefined,
+        filters.categoryId
+          ? arrayContains(tasks.categories, [filters.categoryId])
+          : undefined,
+        pattern
+          ? or(
+              sql`${unaccent(tasks.title)} like ${pattern}`,
+              sql`${unaccent(tasks.description)} like ${pattern}`
+            )
+          : undefined
+      )
+    )
+    // Lo pendiente primero y por vencimiento; lo terminado, al final.
+    .orderBy(
+      isDone,
+      sql`case when ${isDone} then null else ${tasks.dueDate} end`,
+      desc(tasks.createdAt)
+    );
 
-  if (filters?.categoryId) {
-    rows = rows.filter((t) => t.categories.includes(filters.categoryId!));
-  }
-
+  const rows = await (filters.limit ? query.limit(filters.limit) : query);
   return rows.map(mapTask);
 }
 
 export async function getTaskById(taskId: string): Promise<Task | null> {
   const session = await requireSession();
-
-  const rows = await db
-    .select()
-    .from(tasks)
-    .where(eq(tasks.id, taskId))
-    .limit(1);
-
-  const row = rows[0];
-  if (!row || row.userId !== session.uid) return null;
-  return mapTask(row);
+  const row = await getTaskRow(taskId);
+  return row && (await canAccessTask(row, session)) ? mapTask(row) : null;
 }
 
-export async function getOverdueTasks(): Promise<Task[]> {
+/**
+ * Cuenta de tareas accionables ya vencidas o que vencen hoy, para el badge
+ * del ícono de la PWA (navigator.setAppBadge).
+ *
+ * Es la UNIÓN de las tarjetas "Vencidas" y "Para hoy" del dashboard, no su
+ * suma: una tarea que vencía hoy más temprano cuenta en ambas tarjetas pero
+ * una sola vez aquí.
+ *
+ * Lee el espacio activo aquí porque lo llama /api/pulse, sin página que lo pase.
+ */
+export async function getPendingBadgeCount(): Promise<number> {
   const session = await requireSession();
-  const now = new Date();
+  const activeWorkspaceId = await getActiveWorkspaceId();
 
-  const rows = await db
-    .select()
+  const endOfToday = parseAppDate(dateKey(), { endOfDay: true })!;
+
+  const [row] = await db
+    .select({ total: count() })
     .from(tasks)
     .where(
       and(
-        eq(tasks.userId, session.uid),
+        visibleTask(session.uid, activeWorkspaceId),
         eq(tasks.isArchived, false),
-        lt(tasks.dueDate, now),
+        isNotNull(tasks.dueDate),
+        lte(tasks.dueDate, endOfToday),
         notInArray(tasks.status, ["completed", "cancelled"])
       )
-    )
-    .orderBy(asc(tasks.dueDate));
+    );
 
-  return rows.map(mapTask);
+  return row!.total;
 }
 
 export async function getArchivedTasks(): Promise<Task[]> {
@@ -101,15 +145,15 @@ export async function getArchivedTasks(): Promise<Task[]> {
   const rows = await db
     .select()
     .from(tasks)
-    .where(
-      and(eq(tasks.userId, session.uid), eq(tasks.isArchived, true))
-    )
+    .where(and(visibleTask(session.uid), eq(tasks.isArchived, true)))
     .orderBy(desc(tasks.updatedAt));
 
   return rows.map(mapTask);
 }
 
-export async function getTasksForCalendar(): Promise<Task[]> {
+export async function getTasksForCalendar(
+  workspaceId?: string | null
+): Promise<Task[]> {
   const session = await requireSession();
 
   const rows = await db
@@ -117,57 +161,89 @@ export async function getTasksForCalendar(): Promise<Task[]> {
     .from(tasks)
     .where(
       and(
-        eq(tasks.userId, session.uid),
+        visibleTask(session.uid, workspaceId),
         eq(tasks.isArchived, false),
-        gt(tasks.dueDate, new Date(0))
-      )
-    );
-
-  return rows
-    .map(mapTask)
-    .filter((task) => task.dueDate != null)
-    .sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? ""));
-}
-
-export async function getTasksWithReminders(): Promise<Task[]> {
-  const session = await requireSession();
-
-  const rows = await db
-    .select()
-    .from(tasks)
-    .where(
-      and(
-        eq(tasks.userId, session.uid),
-        eq(tasks.isArchived, false),
-        isNotNull(tasks.reminderAt),
-        gt(tasks.reminderAt, new Date(Date.now() - REMINDER_WINDOW_MS)),
-        notInArray(tasks.status, ["completed", "cancelled"])
+        isNotNull(tasks.dueDate)
       )
     )
-    .orderBy(asc(tasks.reminderAt));
+    .orderBy(asc(tasks.dueDate));
 
   return rows.map(mapTask);
 }
 
-export async function searchTasks(query: string): Promise<Task[]> {
+/**
+ * Nota: Lee getActiveWorkspaceId() internamente porque es llamado como
+ * Server Action directo desde un client component (sidebar-search.tsx),
+ * sin Server Component padre que pase el workspace.
+ */
+export async function searchTasks(search: string): Promise<Task[]> {
+  if (!search.trim()) return [];
+  return getUserTasks({
+    search,
+    workspaceId: await getActiveWorkspaceId(),
+    limit: 15,
+  });
+}
+
+export async function getAssignableUsers(
+  projectId?: string | null
+): Promise<AssignableUser[]> {
   const session = await requireSession();
-  const term = query.trim();
-  if (!term) return [];
 
-  const pattern = `%${term}%`;
+  const result = new Map<string, AssignableUser>();
+  result.set(session.uid, {
+    id: session.uid,
+    displayName: session.displayName || session.email,
+    email: session.email,
+    photoUrl: session.photoUrl,
+  });
 
-  const rows = await db
-    .select()
-    .from(tasks)
-    .where(
-      and(
-        eq(tasks.userId, session.uid),
-        eq(tasks.isArchived, false),
-        or(ilike(tasks.title, pattern), ilike(tasks.description, pattern))
+  if (!projectId) return [...result.values()];
+
+  const access = await getProjectAccess(projectId, session);
+  if (!access) return [...result.values()];
+
+  const [ownerRows, memberRows, workspaceRows] = await Promise.all([
+    db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        photoUrl: users.photoUrl,
+      })
+      .from(projects)
+      .innerJoin(users, eq(users.id, projects.userId))
+      .where(eq(projects.id, projectId))
+      .limit(1),
+    db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        photoUrl: users.photoUrl,
+      })
+      .from(projectMembers)
+      .innerJoin(users, eq(users.id, projectMembers.userId))
+      .where(eq(projectMembers.projectId, projectId)),
+    db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        photoUrl: users.photoUrl,
+      })
+      .from(projects)
+      .innerJoin(
+        workspaceMembers,
+        eq(workspaceMembers.workspaceId, projects.workspaceId!)
       )
-    )
-    .limit(15)
-    .orderBy(asc(tasks.sortOrder), desc(tasks.createdAt));
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(eq(projects.id, projectId)),
+  ]);
 
-  return rows.map(mapTask);
+  for (const row of [...ownerRows, ...memberRows, ...workspaceRows]) {
+    result.set(row.id, { ...row, displayName: row.displayName || row.email });
+  }
+
+  return [...result.values()];
 }

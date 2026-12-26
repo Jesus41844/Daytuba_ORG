@@ -11,9 +11,6 @@ export interface MoodleCredentials {
   userId: string;
   platform: MoodlePlatform;
   username: string;
-  encryptedPassword: string;
-  iv: string;
-  tag: string;
   lastSyncAt: string | null;
   createdAt: string;
 }
@@ -30,7 +27,7 @@ export interface MoodleEvent {
   name: string;
   description: string;
   modulename: string;
-  courseid: number;
+  courseid: number | null;
   timestart: number;
   timedue: number | null;
   url: string;

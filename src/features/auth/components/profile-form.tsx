@@ -1,5 +1,6 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { Camera, Loader2, Pencil, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -41,16 +42,16 @@ export function ProfileForm({
   const hasCurrentPhoto = Boolean(initialPhotoUrl);
   const showPhoto = requestDelete
     ? false
-    : photoPreview ?? (hasCurrentPhoto ? initialPhotoUrl : null);
+    : (photoPreview ?? (hasCurrentPhoto ? initialPhotoUrl : null));
 
   function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
+    if (file.size > 4 * 1024 * 1024) {
       toast.add({
         type: "error",
         title: "Imagen demasiado grande",
-        description: "La imagen no puede superar 5 MB.",
+        description: "La imagen no puede superar 4 MB.",
       });
       return;
     }
@@ -73,7 +74,9 @@ export function ProfileForm({
       if (photoFile) {
         const fd = new FormData();
         fd.append("file", photoFile);
-        const result = await uploadProfilePhoto(fd.get("file") as File);
+        const result = await attempt(
+          uploadProfilePhoto(fd.get("file") as File)
+        );
         if (!result.success) {
           toast.add({
             type: "error",
@@ -89,7 +92,7 @@ export function ProfileForm({
       }
 
       if (requestDelete && hasCurrentPhoto) {
-        const result = await deleteProfilePhoto();
+        const result = await attempt(deleteProfilePhoto());
         if (!result.success) {
           toast.add({
             type: "error",
@@ -104,7 +107,7 @@ export function ProfileForm({
 
       const nameChanged = displayName !== (initialName ?? "");
       if (nameChanged) {
-        const result = await updateUserProfile({ displayName });
+        const result = await attempt(updateUserProfile({ displayName }));
         if (!result.success) {
           toast.add({
             type: "error",

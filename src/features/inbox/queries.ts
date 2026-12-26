@@ -1,46 +1,33 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, asc, desc, eq, notInArray, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { mapTask } from "@/db/mappers";
 import { tasks } from "@/db/schema";
 import type { Task } from "@/types";
 import { requireSession } from "@/lib/auth/session";
+import { visibleTask } from "@/lib/access";
 
-export type InboxTask = Task;
-
-const PRIORITY_RANK: Record<Task["priority"], number> = {
-  urgent: 0,
-  high: 1,
-  medium: 2,
-  low: 3,
-};
-
-export async function getInbox(): Promise<InboxTask[]> {
+/** Pendientes por fecha (sin fecha al final), luego prioridad y antigüedad. */
+export async function getInbox(): Promise<Task[]> {
   const session = await requireSession();
 
   const rows = await db
     .select()
     .from(tasks)
     .where(
-      and(eq(tasks.userId, session.uid), eq(tasks.isArchived, false))
+      and(
+        visibleTask(session.uid),
+        eq(tasks.isArchived, false),
+        notInArray(tasks.status, ["completed", "cancelled"])
+      )
+    )
+    .orderBy(
+      asc(tasks.dueDate),
+      sql`array_position(array['urgent','high','medium','low'], ${tasks.priority}::text)`,
+      desc(tasks.createdAt)
     );
 
-  const inboxTasks = rows.map(mapTask).filter(
-    (task) => task.status !== "completed" && task.status !== "cancelled"
-  );
-
-  inboxTasks.sort((a, b) => {
-    if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) {
-      return a.dueDate < b.dueDate ? -1 : 1;
-    }
-    if (a.dueDate && !b.dueDate) return -1;
-    if (!a.dueDate && b.dueDate) return 1;
-    const rankDiff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
-    if (rankDiff !== 0) return rankDiff;
-    return a.createdAt > b.createdAt ? -1 : 1;
-  });
-
-  return inboxTasks;
+  return rows.map(mapTask);
 }

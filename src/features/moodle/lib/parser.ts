@@ -42,6 +42,7 @@ export function moodleCourseToProject(
     moodleCourseId: String(course.id),
     moodlePlatform: platform,
     moodleUrl: null,
+    workspaceId: null,
   };
 }
 
@@ -52,7 +53,9 @@ export function moodleEventToTask(
   userId: string,
   projectId?: string | null
 ): Omit<Task, "id" | "sortOrder" | "createdAt" | "updatedAt"> {
-  const courseLabel = course?.shortname ?? `Curso ${event.courseid}`;
+  const courseLabel =
+    course?.shortname ||
+    (event.courseid == null ? "Sin curso" : `Curso ${event.courseid}`);
   const moduleLabel = MODULE_LABELS[event.modulename] ?? event.modulename;
   const dueDate = new Date(event.timestart * 1000);
 
@@ -66,6 +69,8 @@ export function moodleEventToTask(
     priority: getPriority(dueDate),
     createdById: "moodle-sync",
     createdByName: "Moodle",
+    assigneeId: null,
+    assigneeName: "",
     startDate: null,
     dueDate: dueDate.toISOString(),
     estimatedHours: null,
@@ -78,10 +83,42 @@ export function moodleEventToTask(
     pdfName: null,
     reminderAt: null,
     moodlePlatform: platform,
-    moodleCourseId: String(event.courseid),
+    moodleCourseId:
+      event.courseid == null ? null : String(event.courseid),
     moodleAssignmentId: String(event.id),
     moodleUrl: event.url,
     source: "moodle",
+  };
+}
+
+type MoodleBaseline = {
+  moodleTitle: string | null;
+  moodleDescription: string | null;
+  moodleDueDate: Date | null;
+};
+
+/**
+ * Lo que cambió en Moodle desde el último sync, listo para guardar. Lo que
+ * Moodle no tocó no aparece, así que las ediciones del usuario se conservan.
+ */
+export function moodleChanges(
+  current: MoodleBaseline,
+  incoming: { title: string; description: string | null; dueDate: Date | null }
+) {
+  return {
+    ...(incoming.title !== current.moodleTitle && {
+      title: incoming.title,
+      moodleTitle: incoming.title,
+    }),
+    ...(incoming.description !== current.moodleDescription && {
+      description: incoming.description,
+      moodleDescription: incoming.description,
+    }),
+    ...((incoming.dueDate?.getTime() ?? null) !==
+      (current.moodleDueDate?.getTime() ?? null) && {
+      dueDate: incoming.dueDate,
+      moodleDueDate: incoming.dueDate,
+    }),
   };
 }
 

@@ -78,6 +78,7 @@
 
 /* ─── Material Design 3 Light ─── */
 :root {
+  color-scheme: light;
   /* Surfaces */
   --background: oklch(0.975 0.006 260);
   --foreground: oklch(0.145 0.01 260);
@@ -126,6 +127,7 @@
 
 /* ─── Material Design 3 Dark ─── */
 .dark {
+  color-scheme: dark;
   /* Dark surfaces */
   --background: oklch(0.145 0.008 260);
   --foreground: oklch(0.93 0.006 260);
@@ -148,7 +150,7 @@
   --accent: oklch(0.25 0.02 260);
   --accent-foreground: oklch(0.93 0.006 260);
   /* Destructive */
-  --destructive: oklch(0.60 0.20 25);
+  --destructive: oklch(0.64 0.20 25);
   /* Borders — Dark outlines */
   --border: oklch(0.30 0.01 260);
   --input: oklch(0.30 0.01 260);
@@ -199,6 +201,18 @@
   animation: fade-in-up 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* ─── Campana al pasar por encima ─── */
+@keyframes swing {
+  25% { transform: rotate(14deg); }
+  50% { transform: rotate(-10deg); }
+  75% { transform: rotate(5deg); }
+}
+
+@utility animate-swing {
+  transform-origin: top center;
+  animation: swing 0.5s ease-in-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in-up {
     animation: none !important;
@@ -215,5 +229,12 @@
   }
   html {
     @apply font-sans;
+  }
+  /* Tailwind 4 deja la flecha en los botones. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
   }
 }

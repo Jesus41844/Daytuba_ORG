@@ -5,7 +5,8 @@ import { Archive, ArrowLeft } from "lucide-react";
 
 import { getSession } from "@/lib/auth/session";
 import { getArchivedTasks } from "@/features/tasks/queries";
-import { TaskCard } from "@/features/tasks/components/task-card";
+import { TaskCards } from "@/features/tasks/components/task-cards";
+import { toTaskSummary } from "@/features/tasks/lib/task-summary";
 import { EmptyState } from "@/components/layout/empty-state";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -45,11 +46,10 @@ export default async function ArchivedTasksPage() {
           description="Las tareas que archives aparecerán aquí."
         />
       ) : (
-        <div className="flex flex-col gap-3">
-          {tasks.map((task) => (
-            <TaskCard key={task.id} task={task} />
-          ))}
-        </div>
+        <TaskCards
+          tasks={tasks.map(toTaskSummary)}
+          className="flex flex-col gap-3"
+        />
       )}
     </div>
   );

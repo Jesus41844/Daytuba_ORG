@@ -34,15 +34,11 @@ export class ConflictError extends AppError {
   }
 }
 
-export class ValidationError extends AppError {
-  errors: Record<string, string[]>;
-
-  constructor(errors: Record<string, string[]>) {
-    super("VALIDATION_ERROR", "Error de validación", 400);
-    this.errors = errors;
-  }
-}
-
 export type ActionResult<T = void> =
   | { success: true; data: T }
-  | { success: false; error: string; errors?: Record<string, string[]> };
+  | {
+      success: false;
+      error: string;
+      errors?: Record<string, string[]>;
+      code?: string;
+    };

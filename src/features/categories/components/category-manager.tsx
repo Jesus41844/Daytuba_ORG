@@ -1,17 +1,14 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { Loader2, Pencil, Plus, Trash2, X, Check } from "lucide-react";
+import { toast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import type { Category } from "@/types";
-import {
-  createCategory,
-  deleteCategory,
-  updateCategory,
-} from "../actions";
+import { createCategory, deleteCategory, updateCategory } from "../actions";
 
 const CATEGORY_COLORS = [
   "#6366f1",
@@ -33,7 +30,6 @@ type CategoryManagerProps = {
 };
 
 export function CategoryManager({ categories }: CategoryManagerProps) {
-  const router = useRouter();
   const [isAdding, setIsAdding] = useState(false);
   const [name, setName] = useState("");
   const [color, setColor] = useState(CATEGORY_COLORS[0]!);
@@ -53,7 +49,9 @@ export function CategoryManager({ categories }: CategoryManagerProps) {
     }
 
     startTransition(async () => {
-      const result = await createCategory({ name: name.trim(), color });
+      const result = await attempt(
+        createCategory({ name: name.trim(), color })
+      );
       if (!result.success) {
         setError(result.error);
         return;
@@ -61,16 +59,17 @@ export function CategoryManager({ categories }: CategoryManagerProps) {
       setName("");
       setColor(CATEGORY_COLORS[0]!);
       setIsAdding(false);
-      router.refresh();
     });
   }
 
   function handleDelete(categoryId: string) {
+    if (!window.confirm("¿Eliminar esta categoría? Se quitará de tus tareas."))
+      return;
     setDeletePendingId(categoryId);
     startTransition(async () => {
-      await deleteCategory(categoryId);
+      const result = await attempt(deleteCategory(categoryId));
+      if (!result.success) toast.add({ type: "error", title: result.error });
       setDeletePendingId(null);
-      router.refresh();
     });
   }
 
@@ -89,13 +88,17 @@ export function CategoryManager({ categories }: CategoryManagerProps) {
   function handleUpdate(categoryId: string) {
     if (!editName.trim()) return;
     startTransition(async () => {
-      const result = await updateCategory(categoryId, {
-        name: editName.trim(),
-        color: editColor,
-      });
-      if (!result.success) return;
+      const result = await attempt(
+        updateCategory(categoryId, {
+          name: editName.trim(),
+          color: editColor,
+        })
+      );
+      if (!result.success) {
+        toast.add({ type: "error", title: result.error });
+        return;
+      }
       cancelEditing();
-      router.refresh();
     });
   }
 
@@ -119,6 +122,7 @@ export function CategoryManager({ categories }: CategoryManagerProps) {
                 <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
+                  aria-label="Nombre de la categoría"
                   placeholder="Nombre de la categoría (ej: FISC, Personal)"
                   autoFocus
                 />
@@ -156,7 +160,11 @@ export function CategoryManager({ categories }: CategoryManagerProps) {
               {error && <p className="text-xs text-destructive">{error}</p>}
 
               <div className="flex justify-end">
-                <Button type="submit" size="sm" disabled={isPending || !name.trim()}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={isPending || !name.trim()}
+                >
                   {isPending && <Loader2 className="size-4 animate-spin" />}
                   Crear
                 </Button>
@@ -168,7 +176,8 @@ export function CategoryManager({ categories }: CategoryManagerProps) {
 
       {categories.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No tienes categorías creadas. Las categorías te ayudan a organizar tus tareas por tema.
+          No tienes categorías creadas. Las categorías te ayudan a organizar tus
+          tareas por tema.
         </p>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -176,20 +185,30 @@ export function CategoryManager({ categories }: CategoryManagerProps) {
             <Card key={category.id} className="gap-2 py-3">
               <CardContent className="flex items-center gap-3 px-3">
                 {editingId === category.id ? (
-                  <>
+                  <form
+                    className="flex w-full flex-wrap items-center gap-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      handleUpdate(category.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") cancelEditing();
+                    }}
+                  >
                     <Input
                       value={editName}
                       onChange={(e) => setEditName(e.target.value)}
-                      className="h-7 flex-1 text-sm"
+                      aria-label="Nombre de la categoría"
+                      className="h-8 w-full text-sm"
                       autoFocus
                     />
-                    <div className="flex shrink-0 gap-0.5">
+                    <div className="flex flex-1 flex-wrap gap-1">
                       {CATEGORY_COLORS.map((c) => (
                         <button
                           key={c}
                           type="button"
                           onClick={() => setEditColor(c)}
-                          className="size-4 rounded-full border-2 transition-transform hover:scale-110"
+                          className="size-5 rounded-full border-2 transition-transform hover:scale-110"
                           style={{
                             backgroundColor: c,
                             borderColor:
@@ -204,7 +223,7 @@ export function CategoryManager({ categories }: CategoryManagerProps) {
                       size="icon"
                       className="size-7 shrink-0"
                       disabled={isPending || !editName.trim()}
-                      onClick={() => handleUpdate(category.id)}
+                      type="submit"
                       aria-label="Guardar"
                     >
                       <Check className="size-3.5" />
@@ -213,12 +232,13 @@ export function CategoryManager({ categories }: CategoryManagerProps) {
                       variant="ghost"
                       size="icon"
                       className="size-7 shrink-0"
+                      type="button"
                       onClick={cancelEditing}
                       aria-label="Cancelar"
                     >
                       <X className="size-3.5" />
                     </Button>
-                  </>
+                  </form>
                 ) : (
                   <>
                     <span

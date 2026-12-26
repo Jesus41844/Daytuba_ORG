@@ -1,14 +1,21 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { NavLink } from "@/components/layout/nav-link";
 import { redirect } from "next/navigation";
-import { Archive, Kanban, List } from "lucide-react";
+import { Archive, Kanban, List, UserRound } from "lucide-react";
 
 import { getSession } from "@/lib/auth/session";
-import { getUserTasks, type TaskFilters } from "@/features/tasks/queries";
-import { getUserProjects } from "@/features/projects/queries";
+import { getActiveWorkspaceId } from "@/lib/active-workspace";
+import {
+  getUserTasks,
+  getAssignableUsers,
+  type TaskFilters,
+} from "@/features/tasks/queries";
+import { getProjectsByWorkspace } from "@/features/projects/queries";
+import { categoryStyle } from "@/features/categories/lib/category-style";
 import { getUserCategories } from "@/features/categories/queries";
 import { TaskList } from "@/features/tasks/components/task-list";
-import { KanbanBoard } from "@/features/tasks/components/kanban-board";
+import { FiltersPanel } from "@/features/tasks/components/filters-panel";
+import { toTaskSummary } from "@/features/tasks/lib/task-summary";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -23,6 +30,7 @@ const STATUS_FILTERS = [
   { value: "in_progress", label: "En progreso" },
   { value: "review", label: "En revisión" },
   { value: "completed", label: "Completadas" },
+  { value: "cancelled", label: "Canceladas" },
 ] as const;
 
 const PRIORITY_FILTERS = [
@@ -37,23 +45,86 @@ type SearchParams = Promise<{
   status?: string;
   priority?: string;
   category?: string;
+  assignee?: string;
   create?: string;
   view?: string;
 }>;
 
-function buildHref(
-  status: string,
-  priority: string,
-  category: string,
-  view: string
-) {
+type FilterHrefParams = {
+  status?: string;
+  priority?: string;
+  category?: string;
+  assignee?: string;
+  view?: string;
+};
+
+function buildHref({
+  status,
+  priority,
+  category,
+  assignee,
+  view,
+}: FilterHrefParams) {
   const params = new URLSearchParams();
   if (status) params.set("status", status);
   if (priority) params.set("priority", priority);
   if (category) params.set("category", category);
+  if (assignee) params.set("assignee", assignee);
   if (view) params.set("view", view);
   const qs = params.toString();
   return qs ? `/dashboard/tasks?${qs}` : "/dashboard/tasks";
+}
+
+function FilterPill({
+  href,
+  active,
+  color,
+  children,
+}: {
+  href: string;
+  active: boolean;
+  color?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <NavLink
+      href={href}
+      aria-current={active ? "true" : undefined}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
+        active
+          ? cn(
+              "shadow-sm",
+              color ? "ring-1" : "bg-primary text-primary-foreground"
+            )
+          : "bg-background text-muted-foreground hover:bg-muted ring-1 ring-border/50"
+      )}
+      style={active && color ? categoryStyle(color) : undefined}
+    >
+      {children}
+    </NavLink>
+  );
+}
+
+function FilterRow({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3"
+    >
+      <span className="w-20 shrink-0 text-xs font-medium text-muted-foreground">
+        {label}
+      </span>
+      <div className="flex flex-wrap gap-1.5">{children}</div>
+    </div>
+  );
 }
 
 export default async function TasksPage({
@@ -64,41 +135,65 @@ export default async function TasksPage({
   const session = await getSession();
   if (!session) redirect("/login");
 
-  const { status, priority, category, create, view } = await searchParams;
+  const activeWorkspaceId = await getActiveWorkspaceId();
+
+  const { status, priority, category, assignee, create, view } =
+    await searchParams;
   const activeView = view === "kanban" ? "kanban" : ("list" as const);
 
-  const validStatus = STATUS_FILTERS.some((f) => f.value === status)
-    ? (status as NonNullable<TaskFilters["status"]>)
-    : undefined;
+  // En Kanban las columnas ya son los estados.
+  const validStatus =
+    activeView === "list" && STATUS_FILTERS.some((f) => f.value === status)
+      ? (status as NonNullable<TaskFilters["status"]>)
+      : undefined;
   const validPriority = PRIORITY_FILTERS.some((f) => f.value === priority)
     ? (priority as NonNullable<TaskFilters["priority"]>)
     : undefined;
+  const assignedToMe = assignee === "me";
 
-  const [tasks, projects, categories] = await Promise.all([
+  const [tasks, projects, categories, assignees] = await Promise.all([
     getUserTasks({
       status: validStatus,
       priority: validPriority,
       categoryId: category,
+      assigneeId: assignedToMe ? session.uid : undefined,
+      workspaceId: activeWorkspaceId,
     }),
-    getUserProjects(),
+    getProjectsByWorkspace(activeWorkspaceId),
     getUserCategories(),
+    getAssignableUsers(),
   ]);
 
   const activeStatus = validStatus ?? "";
   const activePriority = validPriority ?? "";
   const activeCategory = category ?? "";
+  const activeFilters = [
+    activeStatus,
+    activePriority,
+    activeCategory,
+    assignedToMe,
+  ].filter(Boolean).length;
+  const hrefWith = (changes: FilterHrefParams) =>
+    buildHref({
+      status: activeStatus,
+      priority: activePriority,
+      category: activeCategory,
+      assignee: assignedToMe ? "me" : "",
+      view: activeView,
+      ...changes,
+    });
 
   return (
     <div className="flex flex-col gap-4 sm:gap-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <PageHeader
           title="Tareas"
           description="Todas tus tareas, organizadas por estado y prioridad."
         />
         <div className="flex items-center gap-2">
           <div className="flex items-center rounded-full bg-muted p-0.5 text-muted-foreground ring-1 ring-border/50">
-            <Link
-              href={buildHref(activeStatus, activePriority, activeCategory, "")}
+            <NavLink
+              href={hrefWith({ view: "" })}
               aria-current={activeView === "list" ? "page" : undefined}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
@@ -109,9 +204,9 @@ export default async function TasksPage({
             >
               <List className="size-3.5" />
               Lista
-            </Link>
-            <Link
-              href={buildHref(activeStatus, activePriority, activeCategory, "kanban")}
+            </NavLink>
+            <NavLink
+              href={hrefWith({ view: "kanban" })}
               aria-current={activeView === "kanban" ? "page" : undefined}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
@@ -122,13 +217,13 @@ export default async function TasksPage({
             >
               <Kanban className="size-3.5" />
               Kanban
-            </Link>
+            </NavLink>
           </div>
           <Button
             variant="ghost"
             size="sm"
             nativeButton={false}
-            render={<Link href="/dashboard/tasks/archived" />}
+            render={<NavLink href="/dashboard/tasks/archived" />}
           >
             <Archive data-icon="inline-start" />
             Archivadas
@@ -136,134 +231,78 @@ export default async function TasksPage({
         </div>
       </div>
 
-      <div className="flex flex-col gap-3 rounded-2xl bg-muted/40 p-3 sm:p-4">
-        {/* Status filter */}
-        <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Estado
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {STATUS_FILTERS.map((filter) => {
-              const isActive = filter.value === activeStatus;
-              const href = buildHref(
-                filter.value,
-                activePriority,
-                activeCategory,
-                activeView
-              );
-              return (
-                <Link
-                  key={filter.label}
-                  href={href}
-                  aria-current={isActive ? "true" : undefined}
-                  className={cn(
-                    "inline-flex items-center rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
-                    isActive
-                      ? "bg-primary text-primary-foreground shadow-sm"
-                      : "bg-background text-muted-foreground hover:bg-muted ring-1 ring-border/50"
-                  )}
-                >
-                  {filter.label}
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Priority filter */}
-        <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Prioridad
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {PRIORITY_FILTERS.map((filter) => {
-              const isActive = filter.value === activePriority;
-              const href = buildHref(
-                activeStatus,
-                filter.value,
-                activeCategory,
-                activeView
-              );
-              return (
-                <Link
-                  key={filter.label}
-                  href={href}
-                  aria-current={isActive ? "true" : undefined}
-                  className={cn(
-                    "inline-flex items-center rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
-                    isActive
-                      ? "bg-primary text-primary-foreground shadow-sm"
-                      : "bg-background text-muted-foreground hover:bg-muted ring-1 ring-border/50"
-                  )}
-                >
-                  {filter.label}
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Category filter */}
-        {categories.length > 0 && (
-          <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Categorías
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              <Link
-                href={buildHref(activeStatus, activePriority, "", activeView)}
-                aria-current={!activeCategory ? "true" : undefined}
-                className={cn(
-                  "inline-flex items-center rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
-                  !activeCategory
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "bg-background text-muted-foreground hover:bg-muted ring-1 ring-border/50"
-                )}
+      <FiltersPanel activeCount={activeFilters}>
+        {activeView === "list" && (
+          <FilterRow label="Estado">
+            {STATUS_FILTERS.map((filter) => (
+              <FilterPill
+                key={filter.label}
+                href={hrefWith({ status: filter.value })}
+                active={filter.value === activeStatus}
               >
-                Todas
-              </Link>
-              {categories.map((c) => {
-                const isActive = c.id === activeCategory;
-                return (
-                  <Link
-                    key={c.id}
-                    href={buildHref(activeStatus, activePriority, c.id, activeView)}
-                    aria-current={isActive ? "true" : undefined}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
-                      isActive
-                        ? "text-white shadow-sm"
-                        : "bg-background text-muted-foreground hover:bg-muted ring-1 ring-border/50"
-                    )}
-                    style={
-                      isActive
-                        ? { backgroundColor: c.color }
-                        : undefined
-                    }
-                  >
-                    <span
-                      className="size-1.5 rounded-full"
-                      style={{ backgroundColor: c.color }}
-                    />
-                    {c.name}
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
+                {filter.label}
+              </FilterPill>
+            ))}
+          </FilterRow>
         )}
-      </div>
 
-      {activeView === "kanban" ? (
-        <KanbanBoard tasks={tasks} categories={categories} />
-      ) : (
-        <TaskList
-          tasks={tasks}
-          projects={projects}
-          categories={categories}
-          autoOpen={create === "true"}
-        />
-      )}
+        <FilterRow label="Prioridad">
+          {PRIORITY_FILTERS.map((filter) => (
+            <FilterPill
+              key={filter.label}
+              href={hrefWith({ priority: filter.value })}
+              active={filter.value === activePriority}
+            >
+              {filter.label}
+            </FilterPill>
+          ))}
+        </FilterRow>
+
+        <FilterRow label="Asignación">
+          <FilterPill href={hrefWith({ assignee: "" })} active={!assignee}>
+            Todas
+          </FilterPill>
+          <FilterPill href={hrefWith({ assignee: "me" })} active={assignedToMe}>
+            <UserRound className="size-3.5" />
+            Asignadas a mí
+          </FilterPill>
+        </FilterRow>
+
+        {categories.length > 0 && (
+          <FilterRow label="Categorías">
+            <FilterPill
+              href={hrefWith({ category: "" })}
+              active={!activeCategory}
+            >
+              Todas
+            </FilterPill>
+            {categories.map((c) => (
+              <FilterPill
+                key={c.id}
+                href={hrefWith({ category: c.id })}
+                active={c.id === activeCategory}
+                color={c.color}
+              >
+                <span
+                  className="size-1.5 rounded-full"
+                  style={{ backgroundColor: c.color }}
+                />
+                {c.name}
+              </FilterPill>
+            ))}
+          </FilterRow>
+        )}
+      </FiltersPanel>
+
+      <TaskList
+        tasks={tasks.map(toTaskSummary)}
+        projects={projects}
+        categories={categories}
+        assignees={assignees}
+        autoOpen={create === "true"}
+        kanban={activeView === "kanban"}
+        filtered={activeFilters > 0}
+      />
     </div>
   );
 }

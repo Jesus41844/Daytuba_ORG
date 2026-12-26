@@ -1,60 +1,60 @@
+import { categoryStyle } from "@/features/categories/lib/category-style";
 import type { Metadata } from "next";
-import Link from "next/link";
+import { NavLink } from "@/components/layout/nav-link";
 import { redirect } from "next/navigation";
-import { startOfWeek } from "date-fns";
 import {
   AlertTriangle,
   CalendarClock,
-  CalendarDays,
   CheckCircle2,
-  FolderOpen,
   ListTodo,
   Plus,
-  Tag,
 } from "lucide-react";
 
 import { getSession } from "@/lib/auth/session";
-import { getUserTasks, getOverdueTasks } from "@/features/tasks/queries";
+import { dateKey, startOfAppWeek } from "@/lib/dates";
+import { getActiveWorkspaceId } from "@/lib/active-workspace";
+import { getUserTasks } from "@/features/tasks/queries";
+import { toTaskSummary } from "@/features/tasks/lib/task-summary";
 import { getUserCategories } from "@/features/categories/queries";
 import { TaskCard } from "@/features/tasks/components/task-card";
+import { ProductivityPanel } from "@/features/tasks/components/productivity-panel";
 import { EmptyState } from "@/components/layout/empty-state";
 import { PageHeader } from "@/components/layout/page-header";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 export const metadata: Metadata = {
-  title: "Dashboard | Daytuba Tasks",
+  title: "Inicio | Daytuba Tasks",
 };
-
-const QUICK_ACTIONS = [
-  { label: "Nueva tarea", href: "/dashboard/tasks?create=true", icon: Plus },
-  { label: "Proyectos", href: "/dashboard/projects", icon: FolderOpen },
-  { label: "Categorías", href: "/dashboard/categories", icon: Tag },
-  { label: "Calendario", href: "/dashboard/calendar", icon: CalendarDays },
-];
 
 export default async function DashboardPage() {
   const session = await getSession();
   if (!session) redirect("/login");
 
-  const [tasks, overdue, categories] = await Promise.all([
-    getUserTasks(),
-    getOverdueTasks().catch(() => []),
+  const activeWorkspaceId = await getActiveWorkspaceId();
+
+  const [tasks, categories] = await Promise.all([
+    getUserTasks({ workspaceId: activeWorkspaceId }),
     getUserCategories(),
   ]);
 
-  const today = new Date().toISOString().slice(0, 10);
-  const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
+  const today = dateKey();
+  const weekStart = startOfAppWeek();
 
   const dueTodayCount = tasks.filter(
     (task) =>
-      task.dueDate?.slice(0, 10) === today &&
+      task.dueDate &&
+      dateKey(task.dueDate) === today &&
+      task.status !== "completed" &&
+      task.status !== "cancelled"
+  ).length;
+
+  const now = new Date();
+  const overdueCount = tasks.filter(
+    (task) =>
+      task.dueDate &&
+      new Date(task.dueDate) < now &&
       task.status !== "completed" &&
       task.status !== "cancelled"
   ).length;
@@ -66,11 +66,14 @@ export default async function DashboardPage() {
       new Date(task.completedAt).getTime() >= weekStart.getTime()
   ).length;
 
-  const recentTasks = tasks.slice(0, 5);
+  const recentTasks = [...tasks]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 5);
 
   const stats = [
     {
       label: "Para hoy",
+      href: "/dashboard/inbox",
       value: dueTodayCount,
       icon: CalendarClock,
       iconBg: "bg-primary/10",
@@ -79,7 +82,8 @@ export default async function DashboardPage() {
     },
     {
       label: "Vencidas",
-      value: overdue.length,
+      href: "/dashboard/inbox",
+      value: overdueCount,
       icon: AlertTriangle,
       iconBg: "bg-destructive/10",
       iconColor: "text-destructive",
@@ -87,6 +91,7 @@ export default async function DashboardPage() {
     },
     {
       label: "Completadas esta semana",
+      href: "/dashboard/tasks?status=completed",
       value: completedThisWeekCount,
       icon: CheckCircle2,
       iconBg: "bg-emerald-500/10",
@@ -98,8 +103,18 @@ export default async function DashboardPage() {
   return (
     <div className="flex flex-col gap-4 sm:gap-6">
       <PageHeader
-        title="Dashboard"
-        description={`Hola, ${session.displayName}. Este es el resumen de todas tus tareas.`}
+        title="Inicio"
+        description={`Hola, ${session.displayName}. Este es el resumen de tus tareas.`}
+        rightContent={
+          <Button
+            size="sm"
+            nativeButton={false}
+            render={<NavLink href="/dashboard/tasks?create=true" />}
+          >
+            <Plus data-icon="inline-start" />
+            Nueva tarea
+          </Button>
+        }
       />
 
       <section
@@ -107,12 +122,25 @@ export default async function DashboardPage() {
         className="grid grid-cols-3 gap-2 sm:gap-4"
       >
         {stats.map((stat) => (
-          <Card key={stat.label} className={stat.borderColor}>
+          <Card
+            key={stat.label}
+            className={cn(
+              "relative transition-colors hover:bg-muted/40",
+              stat.borderColor
+            )}
+          >
+            <NavLink
+              href={stat.href}
+              aria-label={`${stat.label}: ${stat.value}`}
+              className="absolute inset-0 z-10 rounded-[inherit]"
+            />
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1 sm:pb-2">
               <CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">
                 {stat.label}
               </CardTitle>
-              <div className={`flex size-8 items-center justify-center rounded-full ${stat.iconBg}`}>
+              <div
+                className={`hidden size-8 shrink-0 items-center justify-center rounded-full sm:flex ${stat.iconBg}`}
+              >
                 <stat.icon className={`size-4 ${stat.iconColor}`} />
               </div>
             </CardHeader>
@@ -125,29 +153,9 @@ export default async function DashboardPage() {
         ))}
       </section>
 
-      <section aria-label="Acciones rápidas">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Acciones rápidas</CardTitle>
-            <CardDescription>
-              Atajos para las tareas más comunes.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2">
-            {QUICK_ACTIONS.map((action) => (
-              <Button
-                key={action.href}
-                variant="secondary"
-                size="sm"
-                nativeButton={false}
-                render={<Link href={action.href} />}
-              >
-                <action.icon data-icon="inline-start" />
-                {action.label}
-              </Button>
-            ))}
-          </CardContent>
-        </Card>
+      <section aria-label="Productividad">
+        <h2 className="mb-3 text-lg font-bold tracking-tight">Productividad</h2>
+        <ProductivityPanel tasks={tasks} />
       </section>
 
       {categories.length > 0 && (
@@ -158,23 +166,18 @@ export default async function DashboardPage() {
             </CardHeader>
             <CardContent className="flex flex-wrap gap-2">
               {categories.map((category) => (
-                <Link
+                <NavLink
                   key={category.id}
                   href={`/dashboard/tasks?category=${category.id}`}
                   className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors hover:opacity-80"
-                  style={{
-                    backgroundColor: category.color + "18",
-                    color: category.color,
-                    borderWidth: "1px",
-                    borderColor: category.color + "50",
-                  }}
+                  style={categoryStyle(category.color)}
                 >
                   <span
                     className="size-2 rounded-full"
                     style={{ backgroundColor: category.color }}
                   />
                   {category.name}
-                </Link>
+                </NavLink>
               ))}
             </CardContent>
           </Card>
@@ -192,7 +195,7 @@ export default async function DashboardPage() {
               <Button
                 size="sm"
                 nativeButton={false}
-                render={<Link href="/dashboard/tasks" />}
+                render={<NavLink href="/dashboard/tasks?create=true" />}
               >
                 <Plus data-icon="inline-start" />
                 Crear tarea
@@ -202,7 +205,7 @@ export default async function DashboardPage() {
         ) : (
           <div className="flex flex-col gap-3">
             {recentTasks.map((task) => (
-              <TaskCard key={task.id} task={task} />
+              <TaskCard key={task.id} task={toTaskSummary(task)} />
             ))}
           </div>
         )}

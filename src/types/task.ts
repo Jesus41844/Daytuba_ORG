@@ -16,6 +16,18 @@ export type TaskRecurrence =
 export type TaskSource = "manual" | "moodle";
 export type MoodlePlatform = "ecampus" | "campusvirtual" | "virtualutp";
 
+export type ProjectMemberRole = "co_owner" | "member" | "viewer";
+export type ProjectRole = "owner" | ProjectMemberRole;
+export type ApprovalAction =
+  | "invite"
+  | "member_role"
+  | "member_remove"
+  | "project_update"
+  | "project_delete";
+// "pending": la solicitud espera la aprobación del owner.
+export type ManageResult = { status: "done" | "pending" };
+export type WorkspaceRole = "admin" | "member" | "viewer";
+
 export interface Task {
   id: string;
   userId: string;
@@ -27,6 +39,8 @@ export interface Task {
   priority: TaskPriority;
   createdById: string;
   createdByName: string;
+  assigneeId: string | null;
+  assigneeName: string;
   startDate: string | null;
   dueDate: string | null;
   estimatedHours: number | null;
@@ -48,6 +62,23 @@ export interface Task {
   updatedAt: string;
 }
 
+// Lo que las listas mandan al navegador; un Task completo también vale.
+export type TaskSummary = Pick<
+  Task,
+  | "id"
+  | "projectId"
+  | "title"
+  | "status"
+  | "priority"
+  | "assigneeName"
+  | "dueDate"
+  | "reminderAt"
+  | "isArchived"
+  | "categories"
+  | "source"
+  | "updatedAt"
+>;
+
 export interface Project {
   id: string;
   userId: string;
@@ -60,8 +91,29 @@ export interface Project {
   moodleCourseId: string | null;
   moodlePlatform: MoodlePlatform | null;
   moodleUrl: string | null;
+  workspaceId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkspaceMember {
+  workspaceId: string;
+  userId: string;
+  email: string;
+  displayName: string;
+  role: WorkspaceRole;
+  joinedAt: Date;
+  isCurrentUser?: boolean;
 }
 
 export interface Category {
@@ -69,5 +121,37 @@ export interface Category {
   userId: string;
   name: string;
   color: string;
+  createdAt: string;
+}
+
+export interface TaskComment {
+  id: string;
+  taskId: string;
+  userId: string;
+  authorName: string;
+  authorEmail: string;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NotificationType =
+  | "invite"
+  | "approval"
+  | "comment"
+  | "assignment"
+  | "reminder"
+  | "info";
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  url: string;
+  actorId: string | null;
+  actorName: string;
+  readAt: string | null;
   createdAt: string;
 }

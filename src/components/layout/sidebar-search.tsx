@@ -2,20 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { format } from "date-fns";
-import { es } from "date-fns/locale";
 import { CalendarIcon, Search } from "lucide-react";
+import { formatDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { searchTasks } from "@/features/tasks/queries";
 import type { Task } from "@/types";
-
-const STATUS_LABELS: Record<string, string> = {
-  pending: "Pendiente",
-  in_progress: "En progreso",
-  review: "En revisión",
-  completed: "Completada",
-  cancelled: "Cancelada",
-};
+import { STATUS_LABELS } from "@/features/tasks/lib/task-labels";
 
 export function SidebarSearch() {
   const router = useRouter();
@@ -27,13 +19,25 @@ export function SidebarSearch() {
   const containerRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [prevPath, setPrevPath] = useState(pathname);
+  // Número de la última petición: las respuestas anteriores se descartan.
+  const requestRef = useRef(0);
 
   if (pathname !== prevPath) {
     setPrevPath(pathname);
     setQuery("");
     setResults([]);
     setOpen(false);
+    setIsSearching(false);
   }
+
+  // Al cambiar de ruta (o desmontar) se anula lo pendiente.
+  useEffect(
+    () => () => {
+      requestRef.current++;
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    },
+    [pathname]
+  );
 
   useEffect(() => {
     function onPointerDown(e: PointerEvent) {
@@ -51,6 +55,7 @@ export function SidebarSearch() {
   function handleChange(value: string) {
     setQuery(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    const request = ++requestRef.current;
 
     if (!value.trim()) {
       setResults([]);
@@ -64,11 +69,11 @@ export function SidebarSearch() {
     debounceRef.current = setTimeout(async () => {
       try {
         const found = await searchTasks(value);
-        if (query.trim()) setResults(found);
+        if (request === requestRef.current) setResults(found);
       } catch {
-        setResults([]);
+        if (request === requestRef.current) setResults([]);
       } finally {
-        setIsSearching(false);
+        if (request === requestRef.current) setIsSearching(false);
       }
     }, 250);
   }
@@ -88,7 +93,8 @@ export function SidebarSearch() {
           onChange={(e) => handleChange(e.target.value)}
           onFocus={() => query.trim() && setOpen(true)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && results[0]) handleSelect(results[0]);
+            if (e.key === "Escape") setOpen(false);
+            if (e.key === "Enter" && !isSearching && results[0]) handleSelect(results[0]);
           }}
           placeholder="Buscar tarea..."
           aria-label="Buscar tarea"
@@ -120,12 +126,12 @@ export function SidebarSearch() {
                   </span>
                   <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
                     <span className={cn("rounded-full px-1.5 ring-1 ring-border/50")}>
-                      {STATUS_LABELS[task.status] ?? task.status}
+                      {STATUS_LABELS[task.status]}
                     </span>
                     {task.dueDate && (
                       <span suppressHydrationWarning className="flex items-center gap-1">
                         <CalendarIcon className="size-3" />
-                        {format(new Date(task.dueDate), "d MMM", { locale: es })}
+                        {formatDate(task.dueDate, { day: "numeric", month: "short" })}
                       </span>
                     )}
                   </span>

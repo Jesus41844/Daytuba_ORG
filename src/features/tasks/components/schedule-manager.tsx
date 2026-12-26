@@ -1,5 +1,6 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { useState, useRef } from "react";
 import {
   Plus,
@@ -15,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { toast } from "@/components/ui/toast";
 import {
   Select,
   SelectContent,
@@ -24,17 +26,28 @@ import {
 } from "@/components/ui/select";
 
 import type { ScheduleBlock, DayOfWeek } from "@/features/schedule/types";
-import { DAY_NAMES, SCHEDULE_COLORS } from "@/features/schedule/types";
+import {
+  DAY_NAMES,
+  SCHEDULE_COLORS,
+  SCHEDULE_PDF_MAX_BYTES,
+  SCHEDULE_PDF_TOO_BIG,
+} from "@/features/schedule/types";
 import {
   createScheduleBlock,
   deleteScheduleBlock,
   parseSchedulePdf,
 } from "@/features/schedule/actions";
 import type { ParsedScheduleEntry } from "@/lib/schedule-pdf";
+import { uploadPdfToBlob } from "@/lib/blob-client";
+import { schedulePdfPathname } from "@/lib/blob-paths";
 import {
-  uploadScheduleBlockPdf,
+  confirmScheduleBlockPdfUpload,
   deleteScheduleBlockPdf,
 } from "@/features/files/actions";
+
+function showError(title: string, description?: string | null) {
+  toast.add({ type: "error", title, description: description ?? undefined });
+}
 
 type ScheduleManagerProps = {
   blocks: ScheduleBlock[];
@@ -70,7 +83,9 @@ export function ScheduleManager({
   const [newColor, setNewColor] = useState("#0b57d0");
 
   const [parsing, setParsing] = useState(false);
-  const [parsedEntries, setParsedEntries] = useState<ParsedScheduleEntry[] | null>(null);
+  const [parsedEntries, setParsedEntries] = useState<
+    ParsedScheduleEntry[] | null
+  >(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const pdfInputRef = useRef<HTMLInputElement>(null);
@@ -79,18 +94,20 @@ export function ScheduleManager({
     if (!newName.trim()) return;
     setCreating(true);
     try {
-      const result = await createScheduleBlock({
-        name: newName.trim(),
-        dayOfWeek: newDay,
-        startTime: newStart,
-        endTime: newEnd,
-        color: newColor,
-        pdfUrl: null,
-        pdfName: null,
-      });
+      const result = await attempt(
+        createScheduleBlock({
+          name: newName.trim(),
+          dayOfWeek: newDay,
+          startTime: newStart,
+          endTime: newEnd,
+          color: newColor,
+        })
+      );
       if (result.success) {
         onCreated(result.data);
         setNewName("");
+      } else {
+        showError("No se pudo agregar el bloque", result.error);
       }
     } finally {
       setCreating(false);
@@ -98,11 +115,14 @@ export function ScheduleManager({
   }
 
   async function handleDelete(id: string) {
+    if (!window.confirm("¿Eliminar este bloque del horario?")) return;
     setDeletingId(id);
     try {
-      const result = await deleteScheduleBlock(id);
+      const result = await attempt(deleteScheduleBlock(id));
       if (result.success) {
         onDeleted(id);
+      } else {
+        showError("No se pudo eliminar el bloque", result.error);
       }
     } finally {
       setDeletingId(null);
@@ -113,9 +133,14 @@ export function ScheduleManager({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    setParsing(true);
     setParseError(null);
     setParsedEntries(null);
+    if (file.size > SCHEDULE_PDF_MAX_BYTES) {
+      setParseError(SCHEDULE_PDF_TOO_BIG);
+      e.target.value = "";
+      return;
+    }
+    setParsing(true);
 
     try {
       const formData = new FormData();
@@ -127,7 +152,7 @@ export function ScheduleManager({
       }
       if (result.data.length === 0) {
         setParseError(
-          "No se pudieron extraer horarios del PDF. Asegurate de que contenga una tabla de horarios con materias, dias y horas."
+          "No se pudieron extraer horarios del PDF. Asegúrate de que contenga una tabla de horarios con materias, días y horas."
         );
       } else {
         setParsedEntries(result.data);
@@ -158,23 +183,37 @@ export function ScheduleManager({
         }
       }
 
+      // Lo que falle se queda en la lista para poder reintentarlo.
+      const failed: ParsedScheduleEntry[] = [];
+      let lastError = "";
       for (const entry of parsedEntries) {
         const color = subjectColors.get(entry.subject) ?? "#0b57d0";
-        const result = await createScheduleBlock({
-          name: entry.subject,
-          dayOfWeek: entry.dayOfWeek as DayOfWeek,
-          startTime: entry.startTime,
-          endTime: entry.endTime,
-          color,
-          pdfUrl: null,
-          pdfName: null,
-        });
+        const result = await attempt(
+          createScheduleBlock({
+            name: entry.subject,
+            dayOfWeek: entry.dayOfWeek as DayOfWeek,
+            startTime: entry.startTime,
+            endTime: entry.endTime,
+            color,
+          })
+        );
         if (result.success) {
           onCreated(result.data);
+        } else {
+          failed.push(entry);
+          lastError = result.error;
         }
       }
 
-      setParsedEntries(null);
+      setParsedEntries(failed.length > 0 ? failed : null);
+      if (failed.length > 0) {
+        showError(
+          `No se importaron ${failed.length} de ${parsedEntries.length} bloques`,
+          lastError
+        );
+      } else {
+        toast.add({ type: "success", title: "Horario importado" });
+      }
     } finally {
       setImporting(false);
     }
@@ -198,14 +237,15 @@ export function ScheduleManager({
   return (
     <div className="flex flex-col gap-4">
       <div className="rounded-xl border border-dashed border-primary/30 bg-primary/5 p-4">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
             <FileUp className="h-5 w-5 text-primary" />
           </div>
-          <div className="flex-1">
+          <div className="min-w-48 flex-1">
             <p className="text-sm font-medium">Importar horario desde PDF</p>
             <p className="text-xs text-muted-foreground">
-              Subi el PDF de tu horario y la web detectara las materias y horarios
+              Sube el PDF de tu horario y se detectarán las materias y sus
+              horas.
             </p>
           </div>
           <Button
@@ -298,25 +338,29 @@ export function ScheduleManager({
         )}
       </div>
 
-      <h3 className="text-sm font-semibold">Agregar manualmente</h3>
+      <h2 className="text-sm font-semibold">Agregar manualmente</h2>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-2">
           <Label htmlFor="sch-name">Nombre</Label>
           <Input
             id="sch-name"
-            placeholder="ej: Calculo I"
+            placeholder="ej: Cálculo I"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !creating) handleCreate();
+            }}
           />
         </div>
         <div className="flex flex-col gap-2">
-          <Label>Dia</Label>
+          <Label>Día</Label>
           <Select
+            items={DAY_NAMES.map((label, i) => ({ value: String(i), label }))}
             value={String(newDay)}
             onValueChange={(v) => setNewDay(Number(v) as DayOfWeek)}
           >
-            <SelectTrigger>
+            <SelectTrigger aria-label="Día" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -356,6 +400,7 @@ export function ScheduleManager({
               key={color}
               type="button"
               aria-label={`Color ${color}`}
+              aria-pressed={newColor === color}
               className={`h-6 w-6 rounded-full border-2 transition-transform ${
                 newColor === color
                   ? "scale-110 border-foreground"
@@ -434,13 +479,21 @@ function BlockRow({
     if (!file) return;
     setUploading(true);
     try {
-      const result = await uploadScheduleBlockPdf(block.id, file);
+      const result = await uploadPdfToBlob({
+        file,
+        pathname: schedulePdfPathname(block.id, file.name),
+        clientPayload: JSON.stringify({ kind: "schedule", id: block.id }),
+        confirm: (url, name) =>
+          confirmScheduleBlockPdfUpload(block.id, url, name),
+      });
       if (result.success) {
         onUpdated({
           ...block,
           pdfUrl: result.data.url,
           pdfName: result.data.name,
         });
+      } else {
+        showError("No se pudo subir el PDF", result.error);
       }
     } finally {
       setUploading(false);
@@ -449,11 +502,14 @@ function BlockRow({
   }
 
   async function handleDeletePdf() {
+    if (!window.confirm("¿Eliminar el PDF de este bloque?")) return;
     setUploading(true);
     try {
-      const result = await deleteScheduleBlockPdf(block.id);
+      const result = await attempt(deleteScheduleBlockPdf(block.id));
       if (result.success) {
         onUpdated({ ...block, pdfUrl: null, pdfName: null });
+      } else {
+        showError("No se pudo eliminar el PDF", result.error);
       }
     } finally {
       setUploading(false);
