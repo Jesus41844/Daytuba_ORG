@@ -14,5 +14,10 @@ export default async function ResetPasswordPage({
   searchParams: Promise<{ token?: string | string[] }>;
 }) {
   const { token } = await searchParams;
-  return <ResetPasswordForm token={typeof token === "string" ? token : ""} />;
+  return (
+    <>
+      <h1 className="mb-4 text-xl font-semibold">Nueva contraseña</h1>
+      <ResetPasswordForm token={typeof token === "string" ? token : ""} />
+    </>
+  );
 }

@@ -2,7 +2,6 @@
 
 import { and, asc, eq, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 
 import { db } from "@/db";
 import { mapWorkspace } from "@/db/mappers";
@@ -16,6 +15,7 @@ import { getWorkspaceRole, requireWorkspaceAdmin } from "@/lib/access";
 import { setActiveWorkspaceCookie } from "@/lib/active-workspace";
 import { sendPushNotification } from "@/lib/push";
 import { createNotification } from "@/features/notifications/service";
+import { toActionError, validationResult } from "@/lib/action-errors";
 import {
   type ActionResult,
   AppError,
@@ -34,34 +34,10 @@ import {
 } from "@/lib/validations";
 import type { Workspace, WorkspaceMember, WorkspaceRole } from "@/types";
 
-function toActionError(error: unknown): ActionResult<never> {
-  if (error instanceof AppError) {
-    return { success: false, error: error.message };
-  }
-  console.error(error);
-  return { success: false, error: "Ocurrió un error inesperado" };
-}
-
-function validationResult(error: z.ZodError): ActionResult<never> {
-  return {
-    success: false,
-    error: "Error de validación",
-    errors: z.flattenError(error).fieldErrors as Record<string, string[]>,
-  };
-}
-
 function roleLabel(role: WorkspaceRole): string {
   if (role === "admin") return "administrador";
   if (role === "member") return "miembro";
   return "solo lectura";
-}
-
-function revalidateWorkspace() {
-  revalidatePath("/dashboard/workspaces");
-  revalidatePath("/dashboard/projects");
-  revalidatePath("/dashboard/tasks");
-  revalidatePath("/dashboard/inbox");
-  revalidatePath("/dashboard");
 }
 
 export async function createWorkspace(
@@ -94,7 +70,7 @@ export async function createWorkspace(
       return created;
     });
 
-    revalidateWorkspace();
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapWorkspace(workspace) };
   } catch (error) {
     return toActionError(error);
@@ -125,7 +101,7 @@ export async function updateWorkspace(
       .where(eq(workspaces.id, parsed.data.workspaceId))
       .returning();
 
-    revalidateWorkspace();
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapWorkspace(updated[0]!) };
   } catch (error) {
     return toActionError(error);
@@ -137,7 +113,7 @@ export async function deleteWorkspace(workspaceId: string): Promise<ActionResult
     await requireWorkspaceAdmin(workspaceId);
     await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
 
-    revalidateWorkspace();
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: undefined };
   } catch (error) {
     return toActionError(error);
@@ -238,7 +214,7 @@ export async function inviteWorkspaceMember(
       // push must never break the invite flow
     }
 
-    revalidateWorkspace();
+    revalidatePath("/dashboard", "layout");
     return {
       success: true,
       data: {
@@ -299,7 +275,7 @@ export async function updateWorkspaceMemberRole(
         );
     });
 
-    revalidateWorkspace();
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: undefined };
   } catch (error) {
     return toActionError(error);
@@ -330,7 +306,7 @@ export async function removeWorkspaceMember(
         )
       );
 
-    revalidateWorkspace();
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: undefined };
   } catch (error) {
     return toActionError(error);
@@ -407,7 +383,7 @@ export async function leaveWorkspace(workspaceId: string): Promise<ActionResult>
         )
       );
 
-    revalidateWorkspace();
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: undefined };
   } catch (error) {
     return toActionError(error);

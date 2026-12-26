@@ -14,11 +14,36 @@ const STATUS_META: {
   bar: string;
   dot: string;
 }[] = [
-  { key: "pending", label: "Pendientes", bar: "bg-yellow-400", dot: "bg-yellow-400" },
-  { key: "in_progress", label: "En progreso", bar: "bg-blue-400", dot: "bg-blue-400" },
-  { key: "review", label: "En revisión", bar: "bg-purple-400", dot: "bg-purple-400" },
-  { key: "completed", label: "Completadas", bar: "bg-emerald-400", dot: "bg-emerald-400" },
-  { key: "cancelled", label: "Canceladas", bar: "bg-muted-foreground/40", dot: "bg-muted-foreground/40" },
+  {
+    key: "pending",
+    label: "Pendientes",
+    bar: "bg-yellow-400",
+    dot: "bg-yellow-400",
+  },
+  {
+    key: "in_progress",
+    label: "En progreso",
+    bar: "bg-blue-400",
+    dot: "bg-blue-400",
+  },
+  {
+    key: "review",
+    label: "En revisión",
+    bar: "bg-purple-400",
+    dot: "bg-purple-400",
+  },
+  {
+    key: "completed",
+    label: "Completadas",
+    bar: "bg-emerald-400",
+    dot: "bg-emerald-400",
+  },
+  {
+    key: "cancelled",
+    label: "Canceladas",
+    bar: "bg-muted-foreground/40",
+    dot: "bg-muted-foreground/40",
+  },
 ];
 
 export function ProductivityPanel({ tasks }: { tasks: Task[] }) {
@@ -48,51 +73,63 @@ export function ProductivityPanel({ tasks }: { tasks: Task[] }) {
 
   const considered = tasks.filter((t) => t.status !== "cancelled").length;
   const completed = tasks.filter((t) => t.status === "completed").length;
-  const completionRate = considered === 0 ? 0 : Math.round((completed / considered) * 100);
+  const completionRate =
+    considered === 0 ? 0 : Math.round((completed / considered) * 100);
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <CardTitle className="text-base">Completadas por semana</CardTitle>
-          <span className="flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+          <span className="flex shrink-0 items-center gap-1 text-xs font-medium whitespace-nowrap text-emerald-700 dark:text-emerald-400">
             <TrendingUp className="size-3.5" />
             últimas {WEEKS} semanas
           </span>
         </CardHeader>
         <CardContent>
-          <div className="flex h-40 items-end justify-between gap-1.5 sm:gap-2">
-            {weekly.map((week, index) => {
-              const height = Math.round((week.count / maxWeekly) * 100);
-              const isCurrent = index === weekly.length - 1;
-              return (
-                <div
-                  key={week.weekStart.toISOString()}
-                  className="flex flex-1 flex-col items-center justify-end gap-1.5"
-                >
-                  <span className="text-xs font-semibold tabular-nums">
-                    {week.count > 0 ? week.count : ""}
-                  </span>
+          {weekly.every((week) => week.count === 0) ? (
+            <p className="flex h-40 items-center justify-center text-center text-sm text-muted-foreground">
+              Aquí verás tu avance cuando completes tareas.
+            </p>
+          ) : (
+            <div className="flex h-40 items-end justify-between gap-1.5 sm:gap-2">
+              {weekly.map((week, index) => {
+                const height = Math.round((week.count / maxWeekly) * 100);
+                const isCurrent = index === weekly.length - 1;
+                return (
                   <div
-                    className={cn(
-                      "w-full rounded-t-md transition-all",
-                      isCurrent ? "bg-primary" : "bg-primary/40"
-                    )}
-                    style={{ height: `${Math.max(week.count > 0 ? 6 : 2, height)}%` }}
-                    title={`${week.count} completadas`}
-                  />
-                  <span className="text-[10px] text-muted-foreground">
-                    {formatDate(week.weekStart, { day: "numeric", month: "short" })}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+                    key={week.weekStart.toISOString()}
+                    className="flex flex-1 flex-col items-center justify-end gap-1.5"
+                  >
+                    <span className="text-xs font-semibold tabular-nums">
+                      {week.count > 0 ? week.count : ""}
+                    </span>
+                    <div
+                      className={cn(
+                        "w-full rounded-t-md transition-all",
+                        isCurrent ? "bg-primary" : "bg-primary/40"
+                      )}
+                      style={{
+                        height: `${Math.max(week.count > 0 ? 6 : 2, height)}%`,
+                      }}
+                      title={`${week.count} ${week.count === 1 ? "completada" : "completadas"}`}
+                    />
+                    <span className="text-center text-[10px] text-muted-foreground">
+                      {formatDate(week.weekStart, {
+                        day: "numeric",
+                        month: "short",
+                      })}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </CardContent>
       </Card>
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <CardTitle className="text-base">Distribución por estado</CardTitle>
           <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
             <CheckCircle2 className="size-3.5" />
@@ -110,7 +147,10 @@ export function ProductivityPanel({ tasks }: { tasks: Task[] }) {
                 </span>
                 <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-muted">
                   <div
-                    className={cn("h-full rounded-full transition-all", item.bar)}
+                    className={cn(
+                      "h-full rounded-full transition-all",
+                      item.bar
+                    )}
                     style={{ width: `${pct}%` }}
                   />
                 </div>

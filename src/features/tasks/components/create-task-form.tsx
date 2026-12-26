@@ -1,12 +1,17 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
+import { categoryStyle } from "@/features/categories/lib/category-style";
 import { useState, useRef, useEffect } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Loader2, X, Upload, FileText } from "lucide-react";
+import { toast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { DateField, DateTimeField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -51,7 +56,8 @@ export function CreateTaskForm({
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [assignees, setAssignees] = useState<AssignableUser[]>(initialAssignees);
+  const [assignees, setAssignees] =
+    useState<AssignableUser[]>(initialAssignees);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const form = useForm<z.input<typeof createTaskSchema>>({
@@ -66,8 +72,14 @@ export function CreateTaskForm({
   });
 
   const watchedPriority = useWatch({ control: form.control, name: "priority" });
-  const watchedProjectId = useWatch({ control: form.control, name: "projectId" });
-  const watchedAssigneeId = useWatch({ control: form.control, name: "assigneeId" });
+  const watchedProjectId = useWatch({
+    control: form.control,
+    name: "projectId",
+  });
+  const watchedAssigneeId = useWatch({
+    control: form.control,
+    name: "assigneeId",
+  });
 
   const didMount = useRef(false);
   useEffect(() => {
@@ -98,7 +110,9 @@ export function CreateTaskForm({
     ...projects.map((project) => ({ value: project.id, label: project.name })),
   ];
 
-  const selectedProjectLabel = projectItems.find((p) => p.value === (watchedProjectId ?? ""))?.label ?? "Sin proyecto";
+  const selectedProjectLabel =
+    projectItems.find((p) => p.value === (watchedProjectId ?? ""))?.label ??
+    "Sin proyecto";
 
   const assigneeItems = [
     { value: "", label: "Sin asignar" },
@@ -154,7 +168,7 @@ export function CreateTaskForm({
 
     setIsSubmitting(true);
     try {
-      const result = await createTask(payload);
+      const result = await attempt(createTask(payload));
       if (!result.success) {
         setError(result.error);
         return;
@@ -169,10 +183,15 @@ export function CreateTaskForm({
           confirm: (url, name) => confirmTaskPdfUpload(taskId, url, name),
         });
         if (!uploadResult.success) {
-          console.warn("PDF upload failed:", uploadResult.error);
+          toast.add({
+            type: "error",
+            title: "La tarea se creó, pero el PDF no se subió",
+            description: uploadResult.error,
+          });
         }
       }
 
+      toast.add({ type: "success", title: "Tarea creada" });
       form.reset();
       setSelectedCategories([]);
       setSelectedFile(null);
@@ -185,7 +204,10 @@ export function CreateTaskForm({
   return (
     <Card>
       <CardContent className="flex flex-col gap-3">
-        <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-3">
+        <form
+          onSubmit={form.handleSubmit(onSubmit)}
+          className="flex flex-col gap-3"
+        >
           <div className="flex items-center gap-2">
             <Input
               placeholder="Título de la tarea"
@@ -211,7 +233,7 @@ export function CreateTaskForm({
             </p>
           )}
 
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-2 sm:grid-cols-3">
             <Select
               items={PRIORITY_ITEMS}
               value={watchedPriority ?? "medium"}
@@ -268,24 +290,39 @@ export function CreateTaskForm({
                 ))}
               </SelectContent>
             </Select>
-
-            <Input
-              type="date"
-              aria-label="Fecha de vencimiento"
-              {...form.register("dueDate")}
-            />
           </div>
 
-          <div className="flex items-center gap-2">
-            <Input
-              type="datetime-local"
-              aria-label="Recordatorio"
-              className="basis-1/2"
-              {...form.register("reminderAt")}
-            />
-            <span className="text-xs text-muted-foreground">
-              🔔 Recordatorio opcional (notificación)
-            </span>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <Label htmlFor="new-task-due">Vence</Label>
+              <Controller
+                control={form.control}
+                name="dueDate"
+                render={({ field }) => (
+                  <DateField
+                    id="new-task-due"
+                    label="Vence"
+                    value={field.value ?? ""}
+                    onChange={field.onChange}
+                  />
+                )}
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="new-task-reminder">Recordatorio (opcional)</Label>
+              <Controller
+                control={form.control}
+                name="reminderAt"
+                render={({ field }) => (
+                  <DateTimeField
+                    id="new-task-reminder"
+                    label="Recordatorio"
+                    value={field.value ?? ""}
+                    onChange={field.onChange}
+                  />
+                )}
+              />
+            </div>
           </div>
 
           {categories.length > 0 && (
@@ -294,19 +331,14 @@ export function CreateTaskForm({
                 <button
                   key={category.id}
                   type="button"
+                  aria-pressed={selectedCategories.includes(category.id)}
                   onClick={() => toggleCategory(category.id)}
-                  className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors"
-                  style={{
-                    backgroundColor: selectedCategories.includes(category.id)
-                      ? category.color + "30"
-                      : "transparent",
-                    color: selectedCategories.includes(category.id)
-                      ? category.color
-                      : undefined,
-                    borderColor: selectedCategories.includes(category.id)
-                      ? category.color
-                      : undefined,
-                  }}
+                  className="inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+                  style={
+                    selectedCategories.includes(category.id)
+                      ? categoryStyle(category.color)
+                      : undefined
+                  }
                 >
                   {category.name}
                 </button>
@@ -333,6 +365,7 @@ export function CreateTaskForm({
                 variant="ghost"
                 size="icon"
                 className="h-8 w-8"
+                aria-label="Quitar el PDF"
                 onClick={() => setSelectedFile(null)}
               >
                 <X className="h-4 w-4" />

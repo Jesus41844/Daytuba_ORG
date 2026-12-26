@@ -17,23 +17,9 @@ export default function NotFound() {
           La ruta que visitas no existe o fue movida.
         </p>
       </div>
-      <div className="flex gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          nativeButton={false}
-          render={<Link href="/dashboard" />}
-        >
-          Ir al dashboard
-        </Button>
-        <Button
-          size="sm"
-          nativeButton={false}
-          render={<Link href="/" />}
-        >
-          Inicio
-        </Button>
-      </div>
+      <Button size="sm" nativeButton={false} render={<Link href="/" />}>
+        Ir al inicio
+      </Button>
     </div>
   );
 }

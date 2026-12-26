@@ -1,5 +1,6 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { useState } from "react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
@@ -27,8 +28,7 @@ const schema = z
 
 type ResetInput = z.infer<typeof schema>;
 
-const linkClass =
-  "font-medium text-primary underline-offset-4 hover:underline";
+const linkClass = "font-medium text-primary underline-offset-4 hover:underline";
 
 export function ResetPasswordForm({ token }: { token: string }) {
   const [status, setStatus] = useState<"form" | "done" | "invalid">(
@@ -41,7 +41,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
   const pending = form.formState.isSubmitting;
 
   async function onSubmit({ password }: ResetInput) {
-    const result = await resetPassword(token, password);
+    const result = await attempt(resetPassword(token, password));
     if (result.success) {
       setStatus("done");
     } else if (result.code === "INVALID_TOKEN") {

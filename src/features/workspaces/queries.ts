@@ -36,21 +36,6 @@ export async function getUserWorkspaces(): Promise<WorkspaceWithRole[]> {
   }));
 }
 
-export async function getWorkspaceById(
-  workspaceId: string
-): Promise<Workspace | null> {
-  await requireWorkspaceAccess(workspaceId);
-
-  const rows = await db
-    .select()
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
-    .limit(1);
-
-  const row = rows[0];
-  return row ? mapWorkspace(row) : null;
-}
-
 export async function getWorkspaceMembers(
   workspaceId: string
 ): Promise<WorkspaceMember[]> {

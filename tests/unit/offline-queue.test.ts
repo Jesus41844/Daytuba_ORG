@@ -9,6 +9,7 @@ vi.mock("@/features/tasks/actions", () => ({
 
 const {
   applyTaskStatusChange,
+  clearQueue,
   enqueueStatusMutation,
   flushQueue,
   getPendingMutations,
@@ -36,6 +37,16 @@ describe("cola de mutaciones offline", () => {
     updateTaskStatus.mockReset();
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     await drainQueue();
+  });
+
+  it("clearQueue descarta lo pendiente al cerrar sesión", async () => {
+    await enqueueStatusMutation({
+      taskId: TASK.id,
+      status: "completed",
+      baseUpdatedAt: TASK.updatedAt,
+    });
+    await clearQueue();
+    expect(await getPendingMutations()).toEqual([]);
   });
 
   it("encola una mutación y la expone como pendiente", async () => {
@@ -77,7 +88,10 @@ describe("cola de mutaciones offline", () => {
   });
 
   it("aplica la mutación y la saca de la cola cuando el servidor acepta", async () => {
-    updateTaskStatus.mockResolvedValue({ success: true, data: { id: TASK.id } });
+    updateTaskStatus.mockResolvedValue({
+      success: true,
+      data: { id: TASK.id },
+    });
     await enqueueStatusMutation({
       taskId: TASK.id,
       status: "completed",
@@ -177,7 +191,10 @@ describe("applyTaskStatusChange", () => {
   });
 
   it("aplica directo cuando hay conexión, sin encolar", async () => {
-    updateTaskStatus.mockResolvedValue({ success: true, data: { id: TASK.id } });
+    updateTaskStatus.mockResolvedValue({
+      success: true,
+      data: { id: TASK.id },
+    });
 
     const result = await applyTaskStatusChange(TASK, "completed");
 
@@ -186,7 +203,10 @@ describe("applyTaskStatusChange", () => {
   });
 
   it("no manda expectedUpdatedAt en el clic directo (props viejas no deben fallar)", async () => {
-    updateTaskStatus.mockResolvedValue({ success: true, data: { id: TASK.id } });
+    updateTaskStatus.mockResolvedValue({
+      success: true,
+      data: { id: TASK.id },
+    });
 
     await applyTaskStatusChange(TASK, "completed");
 

@@ -7,5 +7,10 @@ export const metadata: Metadata = {
 };
 
 export default function ForgotPasswordPage() {
-  return <ForgotPasswordForm />;
+  return (
+    <>
+      <h1 className="mb-4 text-xl font-semibold">Recuperar contraseña</h1>
+      <ForgotPasswordForm />
+    </>
+  );
 }

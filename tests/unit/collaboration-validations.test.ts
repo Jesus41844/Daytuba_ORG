@@ -7,23 +7,23 @@ import {
 } from "@/lib/validations";
 
 describe("inviteMemberSchema", () => {
-  it("acepta invitación de editor", () => {
+  it("acepta invitación de co_owner", () => {
     const r = inviteMemberSchema.safeParse({
       projectId: "proj-1",
       email: "ana@utp.ac.pa",
-      role: "editor",
+      role: "co_owner",
     });
     expect(r.success).toBe(true);
-    expect(r.success && r.data.role).toBe("editor");
+    expect(r.success && r.data.role).toBe("co_owner");
   });
 
-  it("asigna viewer por defecto", () => {
+  it("asigna member por defecto", () => {
     const r = inviteMemberSchema.safeParse({
       projectId: "proj-1",
       email: "ana@utp.ac.pa",
     });
     expect(r.success).toBe(true);
-    expect(r.success && r.data.role).toBe("viewer");
+    expect(r.success && r.data.role).toBe("member");
   });
 
   it("rechaza email inválido", () => {

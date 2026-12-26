@@ -20,7 +20,7 @@ export default function NotFound() {
         nativeButton={false}
         render={<Link href="/dashboard" />}
       >
-        Volver al dashboard
+        Volver al inicio
       </Button>
     </div>
   );

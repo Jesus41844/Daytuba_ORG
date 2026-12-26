@@ -1,5 +1,7 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 
+import { currentIdentity } from "@/lib/auth/identity";
 import { getSession } from "@/lib/auth/session";
 import { getWorkspaceRole } from "@/lib/access";
 
@@ -11,7 +13,10 @@ export const ACTIVE_WORKSPACE_COOKIE = "active_workspace";
  * devuelve null (fallback a Personal). Devuelve null si no hay sesión o la
  * cookie no está seteada.
  */
-export async function getActiveWorkspaceId(): Promise<string | null> {
+export const getActiveWorkspaceId = cache(async (): Promise<string | null> => {
+  // Una clave de MCP no lleva cookie de espacio activo.
+  if (currentIdentity()) return null;
+
   const session = await getSession();
   if (!session) return null;
 
@@ -23,7 +28,7 @@ export async function getActiveWorkspaceId(): Promise<string | null> {
   // Si no (fue removido, o el workspace se eliminó), fallback a Personal.
   const role = await getWorkspaceRole(raw, session.uid);
   return role ? raw : null;
-}
+});
 
 /**
  * Helper para escribir la cookie del workspace activo en Server Actions.

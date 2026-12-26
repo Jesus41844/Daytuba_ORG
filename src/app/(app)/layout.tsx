@@ -10,7 +10,6 @@ import { SidebarProvider } from "@/components/layout/sidebar-provider";
 import { ToasterWrapper } from "@/components/providers/toaster-wrapper";
 import { PushProvider } from "@/components/providers/push-provider";
 import { PwaProvider } from "@/components/providers/pwa-provider";
-import { BadgeProvider } from "@/components/providers/badge-provider";
 import { OfflineSyncProvider } from "@/components/providers/offline-sync-provider";
 import { SidebarWidthUpdater } from "@/components/layout/sidebar-width-updater";
 
@@ -32,6 +31,12 @@ export default async function AppLayout({
     <SidebarProvider>
       <SidebarWidthUpdater />
       <div className="min-h-svh">
+        <a
+          href="#contenido"
+          className="sr-only z-50 rounded-full bg-primary text-sm font-medium text-primary-foreground focus:not-sr-only focus:px-4! focus:py-2! focus:fixed focus:top-3 focus:left-3"
+        >
+          Saltar al contenido
+        </a>
         <Sidebar
           user={session}
           sharedProjects={sharedProjects}
@@ -44,14 +49,17 @@ export default async function AppLayout({
           activeWorkspaceId={activeWorkspaceId}
         />
         <div className="flex min-h-svh flex-col max-lg:pl-0 lg:pl-(--sidebar-width)">
-          <main className="w-full flex-1 px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+          <main
+            id="contenido"
+            tabIndex={-1}
+            className="w-full outline-none flex-1 px-4 py-4 sm:px-6 lg:px-8 lg:py-6"
+          >
             {children}
           </main>
         </div>
         <ToasterWrapper />
         <PushProvider />
         <PwaProvider />
-        <BadgeProvider />
         <OfflineSyncProvider />
       </div>
     </SidebarProvider>

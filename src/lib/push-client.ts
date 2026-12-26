@@ -1,4 +1,5 @@
 // Suscripción Web Push de este dispositivo. Solo para componentes client.
+import { clearQueue } from "@/lib/offline-queue";
 
 /** Requiere el permiso ya concedido. Siempre hace el POST: así la suscripción queda a nombre del usuario actual. */
 export async function subscribeDevice(): Promise<void> {
@@ -48,7 +49,7 @@ async function clearPageCaches(): Promise<void> {
 /** Antes de cerrar sesión. Mejor esfuerzo: nunca falla ni tarda más de `timeoutMs`. */
 export async function forgetDevice(timeoutMs = 2000): Promise<void> {
   await Promise.race([
-    Promise.allSettled([removeSubscription(), clearPageCaches()]),
+    Promise.allSettled([removeSubscription(), clearPageCaches(), clearQueue()]),
     new Promise((resolve) => setTimeout(resolve, timeoutMs)),
   ]);
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -74,6 +75,10 @@ function getInitials(name: string): string {
     .join("");
 }
 
+function showError(description: string) {
+  toast.add({ title: "No se pudo completar", description, type: "error" });
+}
+
 function RoleSelect({
   value,
   disabled,
@@ -87,11 +92,18 @@ function RoleSelect({
 }) {
   return (
     <div className="flex items-center gap-1">
-      {pending && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
-      <Select value={value} onValueChange={(next) => {
-        if (next) onSelect(next as WorkspaceRole);
-      }} disabled={disabled || pending}>
-        <SelectTrigger className="h-7 w-32 text-xs">
+      {pending && (
+        <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+      )}
+      <Select
+        items={ROLE_LABELS}
+        value={value}
+        onValueChange={(next) => {
+          if (next) onSelect(next as WorkspaceRole);
+        }}
+        disabled={disabled || pending}
+      >
+        <SelectTrigger aria-label="Rol" className="h-7 w-32 text-xs">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -104,11 +116,7 @@ function RoleSelect({
   );
 }
 
-function CreateWorkspaceForm({
-  onCreated,
-}: {
-  onCreated: () => void;
-}) {
+function CreateWorkspaceForm() {
   const router = useRouter();
   const [name, setName] = useState("");
   const [color, setColor] = useState(WORKSPACE_COLORS[0]!);
@@ -122,7 +130,9 @@ function CreateWorkspaceForm({
 
     setError(null);
     startTransition(async () => {
-      const result = await createWorkspace({ name: name.trim(), color });
+      const result = await attempt(
+        createWorkspace({ name: name.trim(), color })
+      );
       if (!result.success) {
         setError(result.error);
         return;
@@ -130,7 +140,6 @@ function CreateWorkspaceForm({
       setName("");
       setColor(WORKSPACE_COLORS[0]!);
       setIsOpen(false);
-      onCreated();
       router.refresh();
     });
   }
@@ -152,7 +161,7 @@ function CreateWorkspaceForm({
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 sm:max-w-xs">
+        <div className="relative min-w-48 flex-1">
           <Building2 className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={name}
@@ -174,6 +183,7 @@ function CreateWorkspaceForm({
                 borderColor: color === c ? "currentColor" : "transparent",
               }}
               aria-label={`Color ${c}`}
+              aria-pressed={color === c}
             />
           ))}
         </div>
@@ -214,11 +224,13 @@ function InviteForm({
     if (!inviteEmail.trim()) return;
     setError(null);
     startTransition(async () => {
-      const result = await inviteWorkspaceMember({
-        workspaceId,
-        email: inviteEmail.trim(),
-        role,
-      });
+      const result = await attempt(
+        inviteWorkspaceMember({
+          workspaceId,
+          email: inviteEmail.trim(),
+          role,
+        })
+      );
       if (!result.success) {
         setError(result.errors?.email?.[0] ?? result.error);
         return;
@@ -231,11 +243,12 @@ function InviteForm({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 sm:max-w-xs">
+        <div className="relative min-w-48 flex-1">
           <UserPlus className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={email}
             onChange={(event) => setEmail(event.target.value)}
+            aria-label="Email del miembro"
             placeholder="Email del miembro"
             className="pl-8"
             type="email"
@@ -269,14 +282,12 @@ function MemberRow({
   canManage,
   currentUserId,
   onChanged,
-  onLeft,
 }: {
   member: WorkspaceMember;
   workspace: Workspace;
   canManage: boolean;
   currentUserId: string;
   onChanged: () => void;
-  onLeft: () => void;
 }) {
   const router = useRouter();
   const [rolePending, setRolePending] = useState(false);
@@ -288,11 +299,13 @@ function MemberRow({
     if (!canManage) return;
     setRolePending(true);
     void (async () => {
-      const result = await updateWorkspaceMemberRole({
-        workspaceId: workspace.id,
-        memberUserId: member.userId,
-        role,
-      });
+      const result = await attempt(
+        updateWorkspaceMemberRole({
+          workspaceId: workspace.id,
+          memberUserId: member.userId,
+          role,
+        })
+      );
       if (!result.success) {
         toast.add({
           title: "No se pudo cambiar el rol",
@@ -307,9 +320,13 @@ function MemberRow({
   }
 
   function remove() {
+    if (!window.confirm(`¿Quitar a ${member.displayName} del espacio?`)) return;
     setRemovePending(true);
     void (async () => {
-      await removeWorkspaceMember(workspace.id, member.userId);
+      const result = await attempt(
+        removeWorkspaceMember(workspace.id, member.userId)
+      );
+      if (!result.success) showError(result.error);
       setRemovePending(false);
       onChanged();
       router.refresh();
@@ -317,21 +334,22 @@ function MemberRow({
   }
 
   function leave() {
+    if (!window.confirm(`¿Salir del espacio "${workspace.name}"?`)) return;
     setRemovePending(true);
     void (async () => {
-      await leaveWorkspace(workspace.id);
+      const result = await attempt(leaveWorkspace(workspace.id));
       setRemovePending(false);
-      onLeft();
+      if (!result.success) return showError(result.error);
       router.refresh();
     })();
   }
 
   return (
-    <li className="flex items-center gap-3 rounded-xl px-2 py-1.5 hover:bg-muted/50">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl px-2 py-1.5 hover:bg-muted/50">
       <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">
         {getInitials(member.displayName)}
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-40 flex-1">
         <div className="flex items-center gap-2">
           <span className="truncate text-sm font-medium">
             {member.displayName}
@@ -354,13 +372,14 @@ function MemberRow({
             <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
           )}
           <Select
+            items={ROLE_LABELS}
             value={member.role}
             onValueChange={(next) => {
               if (next) changeRole(next as WorkspaceRole);
             }}
             disabled={removePending}
           >
-            <SelectTrigger className="h-7 w-32 text-xs">
+            <SelectTrigger aria-label="Rol" className="h-7 w-32 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -413,11 +432,9 @@ function MemberRow({
 function WorkspaceCard({
   workspaceWithRole,
   currentUserId,
-  onLeft,
 }: {
   workspaceWithRole: WorkspaceWithRole;
   currentUserId: string;
-  onLeft: () => void;
 }) {
   const router = useRouter();
   const { workspace, role } = workspaceWithRole;
@@ -446,16 +463,22 @@ function WorkspaceCard({
   }, [workspace.id]);
 
   function saveName() {
-    if (!name.trim() || name.trim() === workspace.name) {
+    if (
+      !name.trim() ||
+      (name.trim() === workspace.name && color === workspace.color)
+    ) {
       setIsRenaming(false);
       return;
     }
     startTransition(async () => {
-      await updateWorkspace({
-        workspaceId: workspace.id,
-        name: name.trim(),
-        color,
-      });
+      const result = await attempt(
+        updateWorkspace({
+          workspaceId: workspace.id,
+          name: name.trim(),
+          color,
+        })
+      );
+      if (!result.success) return showError(result.error);
       setIsRenaming(false);
       router.refresh();
     });
@@ -463,14 +486,15 @@ function WorkspaceCard({
 
   function removeWorkspace() {
     startTransition(async () => {
-      await deleteWorkspace(workspace.id);
+      const result = await attempt(deleteWorkspace(workspace.id));
+      if (!result.success) return showError(result.error);
       router.refresh();
     });
   }
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-3">
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
           <span
             className="flex size-10 shrink-0 items-center justify-center rounded-xl text-white"
@@ -504,6 +528,7 @@ function WorkspaceCard({
                           color === c ? "currentColor" : "transparent",
                       }}
                       aria-label={`Color ${c}`}
+                      aria-pressed={color === c}
                     />
                   ))}
                 </div>
@@ -528,7 +553,7 @@ function WorkspaceCard({
                 </Button>
               </div>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <CardTitle className="text-base">{workspace.name}</CardTitle>
                 {canManage && (
                   <Button
@@ -638,7 +663,6 @@ function WorkspaceCard({
                   onChanged={() => {
                     void getWorkspaceMembers(workspace.id).then(setMembers);
                   }}
-                  onLeft={onLeft}
                 />
               ))}
             </ul>
@@ -650,20 +674,19 @@ function WorkspaceCard({
 }
 
 export function WorkspaceManager({
-  initialWorkspaces,
+  workspaces,
   currentUserId,
 }: {
-  initialWorkspaces: WorkspaceWithRole[];
+  workspaces: WorkspaceWithRole[];
   currentUserId: string;
 }) {
-  const [workspaces, setWorkspaces] = useState(initialWorkspaces);
   const empty = workspaces.length === 0;
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Mis espacios</h2>
-        <CreateWorkspaceForm onCreated={() => {}} />
+        <CreateWorkspaceForm />
       </div>
 
       {empty ? (
@@ -680,17 +703,12 @@ export function WorkspaceManager({
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid gap-4 xl:grid-cols-2">
           {workspaces.map((entry) => (
             <WorkspaceCard
               key={entry.workspace.id}
               workspaceWithRole={entry}
               currentUserId={currentUserId}
-              onLeft={() => {
-                setWorkspaces((prev) =>
-                  prev.filter((ws) => ws.workspace.id !== entry.workspace.id)
-                );
-              }}
             />
           ))}
         </div>

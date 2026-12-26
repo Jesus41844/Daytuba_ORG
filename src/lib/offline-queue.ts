@@ -55,8 +55,8 @@ type SyncCapableRegistration = ServiceWorkerRegistration & {
 async function registerBackgroundSync(): Promise<void> {
   try {
     if (!("serviceWorker" in navigator)) return;
-    const registration =
-      (await navigator.serviceWorker.ready) as SyncCapableRegistration;
+    const registration = (await navigator.serviceWorker
+      .ready) as SyncCapableRegistration;
     await registration.sync?.register("flush-task-queue");
   } catch {
     // no soportado o falló: no pasa nada, el flush online/visible cubre esto
@@ -98,6 +98,12 @@ export async function getPendingMutations(): Promise<PendingStatusMutation[]> {
   const db = await getDB();
   const all: PendingStatusMutation[] = await db.getAll(STORE);
   return all.sort((a, b) => a.createdAt - b.createdAt);
+}
+
+/** Al cerrar sesión: la cola no debe enviarse con la cuenta de otra persona. */
+export async function clearQueue(): Promise<void> {
+  const db = await getDB();
+  await db.clear(STORE);
 }
 
 async function removeMutation(id: string): Promise<void> {

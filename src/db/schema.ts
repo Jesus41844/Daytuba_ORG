@@ -12,6 +12,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import type {
+  ApprovalAction,
   MoodlePlatform,
   ProjectMemberRole,
   TaskPriority,
@@ -66,6 +67,23 @@ export const passwordResetTokens = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   },
   (table) => [index("password_reset_tokens_user_id_idx").on(table.userId)]
+);
+
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    // sha256 de la clave: la clave en claro nunca se guarda.
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    prefix: text("prefix").notNull(),
+    canWrite: boolean("can_write").notNull().default(false),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (table) => [index("api_keys_user_id_idx").on(table.userId)]
 );
 
 export const rateLimits = pgTable("rate_limits", {
@@ -262,6 +280,50 @@ export const projectMembers = pgTable(
     primaryKey({ columns: [table.projectId, table.userId] }),
     index("project_members_user_idx").on(table.userId),
   ]
+);
+
+export const projectInvitations = pgTable(
+  "project_invitations",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").$type<ProjectMemberRole>().notNull(),
+    invitedBy: text("invited_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.userId] }),
+    index("project_invitations_user_idx").on(table.userId),
+  ]
+);
+
+// Solicitudes de un co_owner: se borran al resolverse.
+export const projectApprovals = pgTable(
+  "project_approvals",
+  {
+    id: id(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    requestedBy: text("requested_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    action: text("action").$type<ApprovalAction>().notNull(),
+    targetUserId: text("target_user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    role: text("role").$type<ProjectMemberRole>(),
+    name: text("name"),
+    color: text("color"),
+    createdAt: createdAt(),
+  },
+  (table) => [index("project_approvals_project_idx").on(table.projectId)]
 );
 
 export const workspaces = pgTable(

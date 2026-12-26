@@ -1,13 +1,13 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import * as React from "react";
 import { Bell, Mail } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import { Switch } from "@/components/ui/switch";
-import {
-  updateReminderPreferences,
-} from "@/features/notifications/actions";
+import { updateReminderPreferences } from "@/features/notifications/actions";
 import type { ReminderPreferences } from "@/features/notifications/queries";
 import { subscribeDevice } from "@/lib/push-client";
 
@@ -101,14 +101,20 @@ export function ReminderPreferences({
   }) {
     const reminderPush = next.reminderPush ?? push;
     const reminderEmail = next.reminderEmail ?? email;
-    const result = await updateReminderPreferences({
-      reminderPush,
-      reminderEmail,
-    });
+    const result = await attempt(
+      updateReminderPreferences({
+        reminderPush,
+        reminderEmail,
+      })
+    );
     if (result.success) {
       setSaved(true);
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => setSaved(false), 2000);
+    } else {
+      setPush(push);
+      setEmail(email);
+      toast.add({ type: "error", title: result.error });
     }
   }
 
@@ -126,12 +132,13 @@ export function ReminderPreferences({
           <div className="flex flex-col gap-0.5">
             <span className="text-sm font-medium">Notificaciones push</span>
             <span className="text-xs text-muted-foreground">
-              Recibe el recordatorio al instante en tu dispositivo mientras
-              usas la app.
+              Recibe el recordatorio al instante en tu dispositivo mientras usas
+              la app.
             </span>
           </div>
         </div>
         <Switch
+          aria-label="Notificaciones push"
           checked={push}
           onCheckedChange={(checked) => {
             setPush(checked);
@@ -153,6 +160,7 @@ export function ReminderPreferences({
           </div>
         </div>
         <Switch
+          aria-label="Email"
           checked={email}
           onCheckedChange={(checked) => {
             setEmail(checked);
@@ -161,13 +169,10 @@ export function ReminderPreferences({
         />
       </div>
 
-      <p
-        aria-live="polite"
-        className="text-xs text-muted-foreground"
-      >
+      <p aria-live="polite" className="text-xs text-muted-foreground">
         {saved
           ? "Preferencias guardadas"
-          : "Los recordatorios se envían solos al cumplirse la hora (rápido con la app abierta; barrido diario si no)."}
+          : "Con la app abierta llegan a su hora. Si está cerrada, pueden tardar hasta un día."}
       </p>
     </div>
   );

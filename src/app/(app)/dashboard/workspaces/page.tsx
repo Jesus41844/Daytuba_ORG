@@ -23,7 +23,7 @@ export default async function WorkspacesPage() {
         description="Crea espacios con miembros y roles para compartir proyectos y tareas con tu equipo."
       />
       <WorkspaceManager
-        initialWorkspaces={workspaces}
+        workspaces={workspaces}
         currentUserId={session.uid}
       />
     </div>

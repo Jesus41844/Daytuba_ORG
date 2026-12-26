@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { type Column, getTableColumns, getTableName, type Table } from "drizzle-orm";
 
 import { ForbiddenError, NotFoundError } from "@/lib/errors";
 import { requireSession } from "@/lib/auth/session";
 
 const state = vi.hoisted(() => ({
-  rows: new Map<string, unknown[]>(),
+  rows: new Map<string, Record<string, unknown>[]>(),
   session: { uid: "owner-1", email: "a@b.co", displayName: "A", photoUrl: null },
 }));
 
@@ -12,47 +13,49 @@ vi.mock("@/lib/auth/session", () => ({
   requireSession: vi.fn(),
 }));
 
-vi.mock("@/db", () => {
-  const name = Symbol.for("drizzle:Name");
-  return {
-    db: {
-      select() {
-        return {
-          from(table: unknown) {
-            const tableName = (table as { [k: symbol]: string | undefined })[
-              name
-            ] ?? "unknown";
-            const builder: Record<string, unknown> = {
-              rows: state.rows.get(tableName) ?? [],
-              where() {
-                return builder;
-              },
-              orderBy() {
-                return builder;
-              },
-              limit(n: number) {
-                builder.rows = (state.rows.get(tableName) ?? []).slice(0, n);
-                return builder;
-              },
-              then(resolve: unknown) {
-                return Promise.resolve(builder.rows).then(
-                  resolve as (value: unknown) => unknown
-                );
-              },
-            };
-            return builder;
-          },
+// Base falsa: sin where; los leftJoin unen por projectId cuando la fila lo trae.
+vi.mock("@/db", () => ({
+  db: {
+    select(fields: Record<string, Column>) {
+      const query = (base: Table, joined: Table[]) => {
+        const rows = () =>
+          (state.rows.get(getTableName(base)) ?? []).map((row) => {
+            const sources = new Map([[getTableName(base), row]]);
+            for (const table of joined) {
+              const match = (state.rows.get(getTableName(table)) ?? []).find(
+                (r) => !r.projectId || r.projectId === row.id
+              );
+              if (match) sources.set(getTableName(table), match);
+            }
+            return Object.fromEntries(
+              Object.entries(fields).map(([key, column]) => {
+                const property = Object.entries(
+                  getTableColumns(column.table)
+                ).find(([, c]) => c.name === column.name)![0];
+                const source = sources.get(getTableName(column.table));
+                return [key, source?.[property] ?? null];
+              })
+            );
+          });
+        const builder = {
+          leftJoin: (table: Table) => query(base, [...joined, table]),
+          where: () => builder,
+          limit: () => builder,
+          then: (resolve: (rows: unknown[]) => unknown) =>
+            Promise.resolve(rows()).then(resolve),
         };
-      },
+        return builder;
+      };
+      return { from: (table: Table) => query(table, []) };
     },
-  };
-});
+  },
+}));
 
 const {
-  getAccessibleProjectIds,
+  getAccessibleProjects,
   getProjectAccess,
   requireProjectAccess,
-  requireProjectOwner,
+  requireProjectManager,
   requireTaskAccess,
 } = await import("@/lib/access");
 
@@ -69,18 +72,18 @@ describe("getProjectAccess", () => {
     expect(access).toEqual({ role: "owner", readWrite: true });
   });
 
-  it("editor: read-write por membresía", async () => {
+  it("member: read-write por membresía", async () => {
     state.rows.set("projects", [{ id: "p1", userId: "owner-1" }]);
     state.rows.set("project_members", [
-      { projectId: "p1", userId: "editor-1", role: "editor" },
+      { projectId: "p1", userId: "member-1", role: "member" },
     ]);
     const access = await getProjectAccess("p1", {
-      uid: "editor-1",
+      uid: "member-1",
       email: "e@b.co",
       displayName: "E",
       photoUrl: null,
     });
-    expect(access).toEqual({ role: "editor", readWrite: true });
+    expect(access).toEqual({ role: "member", readWrite: true });
   });
 
   it("viewer: solo lectura", async () => {
@@ -113,15 +116,20 @@ describe("getProjectAccess", () => {
   });
 });
 
-describe("getAccessibleProjectIds", () => {
-  it("une proyectos propios y compartidos (sin duplicados)", async () => {
-    state.rows.set("projects", [{ id: "own-1" }, { id: "own-2" }]);
+describe("getAccessibleProjects", () => {
+  it("une proyectos propios y compartidos, sin los ajenos", async () => {
+    state.rows.set("projects", [
+      { id: "own-1", userId: "owner-1" },
+      { id: "own-2", userId: "owner-1" },
+      { id: "shared-1", userId: "other-1" },
+      { id: "ajeno-1", userId: "other-1" },
+    ]);
     state.rows.set("project_members", [
-      { projectId: "shared-1", userId: "owner-1", role: "editor" },
+      { projectId: "shared-1", userId: "owner-1", role: "member" },
       { projectId: "own-2", userId: "owner-1", role: "viewer" },
     ]);
-    const ids = await getAccessibleProjectIds(state.session);
-    expect([...ids].sort()).toEqual(["own-1", "own-2", "shared-1"]);
+    const accessible = await getAccessibleProjects(state.session.uid);
+    expect(accessible.map(({ id }) => id).sort()).toEqual(["own-1", "own-2", "shared-1"]);
   });
 });
 
@@ -143,40 +151,68 @@ describe("requireProjectAccess", () => {
     );
   });
 
-  it("editor: write permitido", async () => {
+  it("member: write permitido", async () => {
     state.rows.set("projects", [{ id: "p1", userId: "owner-1" }]);
     state.rows.set("project_members", [
-      { projectId: "p1", userId: "editor-1", role: "editor" },
+      { projectId: "p1", userId: "member-1", role: "member" },
     ]);
-    state.session.uid = "editor-1";
+    state.session.uid = "member-1";
     await expect(requireProjectAccess("p1", { write: true })).resolves.toEqual({
-      role: "editor",
+      role: "member",
       readWrite: true,
     });
   });
 });
 
-describe("requireProjectOwner", () => {
-  it("owner: no lanza", async () => {
+describe("requireProjectManager", () => {
+  it("owner: gestiona directamente", async () => {
     state.rows.set("projects", [{ id: "p1", userId: "owner-1" }]);
-    await expect(requireProjectOwner("p1")).resolves.toBeUndefined();
+    await expect(requireProjectManager("p1")).resolves.toMatchObject({
+      isOwner: true,
+    });
   });
 
-  it("editor miembro: lanza Forbidden", async () => {
+  it("co_owner: gestiona como no propietario", async () => {
     state.rows.set("projects", [{ id: "p1", userId: "owner-1" }]);
-    state.rows.set("project_members", [
-      { projectId: "p1", userId: "editor-1", role: "editor" },
+    state.rows.set("project_members", [{ role: "co_owner" }]);
+    state.session.uid = "co-1";
+    await expect(requireProjectManager("p1")).resolves.toMatchObject({
+      isOwner: false,
+    });
+  });
+
+  it.each(["member", "viewer"])("%s: lanza Forbidden", async (role) => {
+    state.rows.set("projects", [{ id: "p1", userId: "owner-1" }]);
+    state.rows.set("project_members", [{ role }]);
+    state.session.uid = "x-1";
+    await expect(requireProjectManager("p1")).rejects.toThrow(ForbiddenError);
+  });
+});
+
+describe("rol heredado del espacio", () => {
+  const user = { uid: "u-1", email: "u@b.co", displayName: "U", photoUrl: null };
+
+  it.each([
+    ["admin", undefined, "co_owner"],
+    ["member", undefined, "member"],
+    ["viewer", undefined, "viewer"],
+    ["admin", "viewer", "co_owner"],
+    ["viewer", "member", "member"],
+  ])("espacio %s + proyecto %s -> %s", async (ws, member, expected) => {
+    state.rows.set("projects", [
+      { id: "p1", userId: "owner-1", workspaceId: "w1" },
     ]);
-    state.session.uid = "editor-1";
-    await expect(requireProjectOwner("p1")).rejects.toThrow(ForbiddenError);
+    state.rows.set("workspace_members", [{ role: ws }]);
+    state.rows.set("project_members", member ? [{ role: member }] : []);
+    expect((await getProjectAccess("p1", user))?.role).toBe(expected);
   });
 });
 
 describe("requireTaskAccess", () => {
   it("tarea propia: owner read-write aunque esté en proyecto ajeno", async () => {
     state.rows.set("projects", [{ id: "p1", userId: "owner-1" }]);
-    state.session.uid = "editor-1";
-    const access = await requireTaskAccess({ userId: "editor-1", projectId: "p1" });
+    state.session.uid = "member-1";
+    const access = await requireTaskAccess({ userId: "member-1", projectId: "p1" });
     expect(access).toEqual({ role: "owner", readWrite: true });
   });
 
@@ -191,6 +227,15 @@ describe("requireTaskAccess", () => {
       projectId: "p1",
     });
     expect(access).toEqual({ role: "viewer", readWrite: false });
+  });
+
+  it("tarea propia en proyecto donde solo lee: sin escritura", async () => {
+    state.rows.set("projects", [{ id: "p1", userId: "owner-1" }]);
+    state.rows.set("project_members", [{ role: "viewer" }]);
+    state.session.uid = "viewer-1";
+    await expect(
+      requireTaskAccess({ userId: "viewer-1", projectId: "p1" }, { write: true })
+    ).rejects.toThrow(ForbiddenError);
   });
 
   it("tarea ajena sin proyecto: NotFound", async () => {

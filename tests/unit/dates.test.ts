@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { dateKey, dateTimeKey, parseAppDate, startOfAppWeek } from "@/lib/dates";
+import {
+  dateKey,
+  dateTimeKey,
+  formatDueDate,
+  parseAppDate,
+  startOfAppWeek,
+} from "@/lib/dates";
 import { formatReminderDate } from "@/lib/reminders";
 
 describe("fechas en hora de Panamá", () => {
@@ -23,6 +29,18 @@ describe("fechas en hora de Panamá", () => {
     expect(parseAppDate("")).toBeNull();
     expect(parseAppDate(null)).toBeNull();
     expect(parseAppDate("no-fecha")).toBeNull();
+  });
+
+  it("un vencimiento cercano se lee como hoy, mañana o ayer en Panamá", () => {
+    // 22:00 del 31 de diciembre en Panamá: en UTC ya es 1 de enero.
+    const now = new Date("2027-01-01T03:00:00Z");
+    const due = (day: string) =>
+      formatDueDate(parseAppDate(day, { endOfDay: true })!, now);
+    expect(due("2026-12-31")).toBe("Hoy");
+    expect(due("2027-01-01")).toBe("Mañana");
+    expect(due("2026-12-30")).toBe("Ayer");
+    expect(due("2026-12-20")).not.toContain("2026");
+    expect(due("2027-01-05")).toContain("2027");
   });
 
   it("el domingo por la noche sigue siendo la misma semana", () => {

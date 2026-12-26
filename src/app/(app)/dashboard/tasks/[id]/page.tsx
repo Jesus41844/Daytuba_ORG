@@ -1,12 +1,13 @@
+import { categoryStyle } from "@/features/categories/lib/category-style";
 import type { Metadata } from "next";
-import Link from "next/link";
+import { NavLink } from "@/components/layout/nav-link";
 import { redirect, notFound } from "next/navigation";
 import { ArrowLeft, CalendarClock, Tag } from "lucide-react";
 
 import { getSession } from "@/lib/auth/session";
 import { getTaskById, getAssignableUsers } from "@/features/tasks/queries";
 import { getUserProjects } from "@/features/projects/queries";
-import { getUserCategories, getTaskCategories } from "@/features/categories/queries";
+import { getUserCategories } from "@/features/categories/queries";
 import { getProjectAccess } from "@/lib/access";
 import { getTaskComments } from "@/features/comments/queries";
 import { TaskComments } from "@/features/comments/components/task-comments";
@@ -14,12 +15,12 @@ import { EditTaskForm } from "@/features/tasks/components/edit-task-form";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  PRIORITY_LABELS,
+  PRIORITY_STYLES,
+  STATUS_LABELS,
+} from "@/features/tasks/lib/task-labels";
 import { formatDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 
@@ -29,63 +30,42 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: "Tarea | Daytuba Tasks" };
 }
 
-const STATUS_LABELS: Record<string, string> = {
-  pending: "Pendiente",
-  in_progress: "En progreso",
-  review: "En revisión",
-  completed: "Completada",
-  cancelled: "Cancelada",
-};
-
 const STATUS_COLORS: Record<string, string> = {
-  pending: "bg-yellow-100 text-yellow-700 dark:bg-yellow-500/15 dark:text-yellow-400",
-  in_progress: "bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-400",
-  review: "bg-purple-100 text-purple-700 dark:bg-purple-500/15 dark:text-purple-400",
-  completed: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400",
+  pending:
+    "bg-yellow-100 text-yellow-700 dark:bg-yellow-500/15 dark:text-yellow-400",
+  in_progress:
+    "bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-400",
+  review:
+    "bg-purple-100 text-purple-700 dark:bg-purple-500/15 dark:text-purple-400",
+  completed:
+    "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400",
   cancelled: "bg-muted text-muted-foreground",
 };
 
-const PRIORITY_LABELS: Record<string, string> = {
-  low: "Baja",
-  medium: "Media",
-  high: "Alta",
-  urgent: "Urgente",
-};
-
-const PRIORITY_STYLES: Record<string, string> = {
-  urgent: "bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-400",
-  high: "bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-400",
-  medium: "bg-yellow-100 text-yellow-700 dark:bg-yellow-500/15 dark:text-yellow-400",
-  low: "bg-muted text-muted-foreground",
-};
-
-export default async function TaskDetailPage({
-  params,
-}: {
-  params: Params;
-}) {
+export default async function TaskDetailPage({ params }: { params: Params }) {
   const session = await getSession();
   if (!session) redirect("/login");
 
   const { id } = await params;
-  const task = await getTaskById(id);
+  const [task, projects, allCategories] = await Promise.all([
+    getTaskById(id),
+    getUserProjects(),
+    getUserCategories(),
+  ]);
   if (!task) notFound();
+  const taskCategories = allCategories.filter((category) =>
+    task.categories.includes(category.id)
+  );
 
-  const [projects, allCategories, taskCategories, taskComments, assignees] =
-    await Promise.all([
-      getUserProjects(),
-      getUserCategories(),
-      getTaskCategories(id),
-      getTaskComments(id),
-      getAssignableUsers(task.projectId),
-    ]);
-
-  let canEdit = true;
-  if (task.projectId && task.userId !== session.uid) {
-    const access = await getProjectAccess(task.projectId, session);
-    canEdit = access?.readWrite ?? false;
-  }
-  const canComment = canEdit || task.userId === session.uid;
+  // Van después: los comentarios lanzan error si la tarea no es accesible.
+  const [taskComments, assignees, access] = await Promise.all([
+    getTaskComments(id),
+    getAssignableUsers(task.projectId),
+    task.projectId ? getProjectAccess(task.projectId, session) : null,
+  ]);
+  const canEdit = task.projectId
+    ? (access?.readWrite ?? task.userId === session.uid)
+    : true;
 
   return (
     <div className="flex flex-col gap-4 sm:gap-6">
@@ -94,7 +74,8 @@ export default async function TaskDetailPage({
           variant="ghost"
           size="icon"
           nativeButton={false}
-          render={<Link href="/dashboard/tasks" />}
+          aria-label="Volver a Tareas"
+          render={<NavLink href="/dashboard/tasks" />}
         >
           <ArrowLeft className="size-4" />
         </Button>
@@ -110,6 +91,7 @@ export default async function TaskDetailPage({
             taskCategories={taskCategories}
             assignees={assignees}
             readOnly={!canEdit}
+            isOwner={task.userId === session.uid}
           />
           <Card>
             <CardContent className="p-4 sm:p-6">
@@ -117,7 +99,7 @@ export default async function TaskDetailPage({
                 taskId={task.id}
                 comments={taskComments}
                 currentUserId={session.uid}
-                canComment={canComment}
+                canComment={canEdit}
               />
             </CardContent>
           </Card>
@@ -137,7 +119,7 @@ export default async function TaskDetailPage({
                     STATUS_COLORS[task.status]
                   )}
                 >
-                  {STATUS_LABELS[task.status] ?? task.status}
+                  {STATUS_LABELS[task.status]}
                 </Badge>
               </div>
               <div className="flex items-center justify-between">
@@ -148,7 +130,7 @@ export default async function TaskDetailPage({
                     PRIORITY_STYLES[task.priority]
                   )}
                 >
-                  {PRIORITY_LABELS[task.priority] ?? task.priority}
+                  {PRIORITY_LABELS[task.priority]}
                 </Badge>
               </div>
               {task.dueDate && (
@@ -187,10 +169,7 @@ export default async function TaskDetailPage({
                     key={category.id}
                     variant="outline"
                     className="border-transparent"
-                    style={{
-                      backgroundColor: category.color + "25",
-                      color: category.color,
-                    }}
+                    style={categoryStyle(category.color)}
                   >
                     {category.name}
                   </Badge>

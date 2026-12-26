@@ -1,11 +1,11 @@
 "use server";
 
+import type { ActionResult } from "@/lib/errors";
 import { and, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 import { db } from "@/db";
 import { notifications, notificationPreferences } from "@/db/schema";
-import { processDueReminderTasks } from "@/lib/reminder-service";
 import { requireSession } from "@/lib/auth/session";
 import type { ReminderPreferences } from "./queries";
 
@@ -40,7 +40,7 @@ export async function markAllNotificationsRead(): Promise<void> {
 
 export async function updateReminderPreferences(
   input: ReminderPreferences
-): Promise<{ success: boolean; error?: string }> {
+): Promise<ActionResult> {
   const session = await requireSession();
 
   try {
@@ -61,26 +61,9 @@ export async function updateReminderPreferences(
       });
 
     revalidatePath("/dashboard/settings");
-    return { success: true };
+    return { success: true, data: undefined };
   } catch (error) {
     console.error("No se pudieron guardar las preferencias", error);
     return { success: false, error: "No se pudieron guardar las preferencias" };
-  }
-}
-
-export async function processDueReminders(): Promise<{
-  success: boolean;
-  error?: string;
-}> {
-  await requireSession();
-  try {
-    await processDueReminderTasks();
-    return { success: true };
-  } catch (error) {
-    console.error("No se pudieron procesar los recordatorios", error);
-    return {
-      success: false,
-      error: "No se pudieron procesar los recordatorios",
-    };
   }
 }

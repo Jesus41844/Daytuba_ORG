@@ -1,11 +1,14 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
+import { categoryStyle } from "@/features/categories/lib/category-style";
 import { useState, useTransition, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
-import { useForm, useWatch, type FieldErrors } from "react-hook-form";
+import { Controller, useForm, useWatch, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
+import { toast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
+import { DateField, DateTimeField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -35,6 +38,8 @@ type EditTaskFormProps = {
   taskCategories: Category[];
   assignees: AssignableUser[];
   readOnly?: boolean;
+  /** Las categorías son personales y el PDF lo gestiona el dueño de la tarea. */
+  isOwner: boolean;
 };
 
 const STATUS_ITEMS = [
@@ -59,8 +64,8 @@ export function EditTaskForm({
   taskCategories: initialTaskCategories,
   assignees: initialAssignees,
   readOnly = false,
+  isOwner,
 }: EditTaskFormProps) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [taskCategoryIds, setTaskCategoryIds] = useState<string[]>(
@@ -68,29 +73,39 @@ export function EditTaskForm({
   );
   const [pdfUrl, setPdfUrl] = useState<string | null>(task.pdfUrl);
   const [pdfName, setPdfName] = useState<string | null>(task.pdfName);
-  const [assignees, setAssignees] = useState<AssignableUser[]>(initialAssignees);
+  const [assignees, setAssignees] =
+    useState<AssignableUser[]>(initialAssignees);
 
+  const defaultValues = {
+    title: task.title,
+    description: task.description ?? "",
+    status: task.status,
+    priority: task.priority,
+    projectId: task.projectId ?? "",
+    assigneeId: task.assigneeId ?? null,
+    dueDate: task.dueDate ? dateKey(task.dueDate) : "",
+    startDate: task.startDate ? dateKey(task.startDate) : "",
+    reminderAt: task.reminderAt ? dateTimeKey(task.reminderAt) : "",
+  };
   const form = useForm<UpdateTaskInput>({
     resolver: zodResolver(updateTaskSchema),
-    defaultValues: {
-      title: task.title,
-      description: task.description ?? "",
-      status: task.status,
-      priority: task.priority,
-      projectId: task.projectId ?? "",
-      assigneeId: task.assigneeId ?? null,
-      dueDate: task.dueDate ? dateKey(task.dueDate) : "",
-      startDate: task.startDate ? dateKey(task.startDate) : "",
-      reminderAt: task.reminderAt ? dateTimeKey(task.reminderAt) : "",
-    },
+    defaultValues,
   });
-
-  const { dirtyFields } = form.formState;
+  // Lo último que tiene el servidor: con esto se decide qué cambió.
+  const [saved, setSaved] = useState<UpdateTaskInput>(
+    () => updateTaskSchema.safeParse(defaultValues).data ?? {}
+  );
 
   const watchedStatus = useWatch({ control: form.control, name: "status" });
   const watchedPriority = useWatch({ control: form.control, name: "priority" });
-  const watchedProjectId = useWatch({ control: form.control, name: "projectId" });
-  const watchedAssigneeId = useWatch({ control: form.control, name: "assigneeId" });
+  const watchedProjectId = useWatch({
+    control: form.control,
+    name: "projectId",
+  });
+  const watchedAssigneeId = useWatch({
+    control: form.control,
+    name: "assigneeId",
+  });
 
   const didMount = useRef(false);
   useEffect(() => {
@@ -105,7 +120,7 @@ export function EditTaskForm({
         setAssignees(users);
         const current = form.getValues("assigneeId");
         if (current && !users.some((user) => user.id === current)) {
-          form.setValue("assigneeId", null, { shouldDirty: true });
+          form.setValue("assigneeId", null);
         }
       })
       .catch(() => {
@@ -116,13 +131,14 @@ export function EditTaskForm({
     };
   }, [watchedProjectId, initialAssignees, form]);
 
-
   const projectItems = [
     { value: "", label: "Sin proyecto" },
     ...projects.map((p) => ({ value: p.id, label: p.name })),
   ];
 
-  const selectedProjectLabel = projectItems.find((p) => p.value === (watchedProjectId ?? ""))?.label ?? "Sin proyecto";
+  const selectedProjectLabel =
+    projectItems.find((p) => p.value === (watchedProjectId ?? ""))?.label ??
+    "Sin proyecto";
 
   const assigneeItems = [
     { value: "", label: "Sin asignar" },
@@ -137,15 +153,19 @@ export function EditTaskForm({
     "Sin asignar";
 
   function toggleCategory(categoryId: string) {
+    setError(null);
     startTransition(async () => {
       if (taskCategoryIds.includes(categoryId)) {
-        await removeCategoryFromTask(task.id, categoryId);
+        const result = await attempt(
+          removeCategoryFromTask(task.id, categoryId)
+        );
+        if (!result.success) return void setError(result.error);
         setTaskCategoryIds((prev) => prev.filter((id) => id !== categoryId));
       } else {
-        await addCategoryToTask(task.id, categoryId);
+        const result = await attempt(addCategoryToTask(task.id, categoryId));
+        if (!result.success) return void setError(result.error);
         setTaskCategoryIds((prev) => [...prev, categoryId]);
       }
-      router.refresh();
     });
   }
 
@@ -157,17 +177,16 @@ export function EditTaskForm({
       // enviados y perdería la hora de las entregas de Moodle.
       const changes = Object.fromEntries(
         Object.entries(data).filter(
-          ([key]) => dirtyFields[key as keyof typeof dirtyFields]
+          ([key, value]) => value !== saved[key as keyof UpdateTaskInput]
         )
       );
-      const result = await updateTask(task.id, changes);
+      const result = await attempt(updateTask(task.id, changes));
       if (!result.success) {
         setError(result.error);
         return;
       }
-      // Lo guardado pasa a ser la base con la que se compara el próximo cambio.
-      form.reset(form.getValues());
-      router.push("/dashboard/tasks");
+      setSaved(data);
+      toast.add({ type: "success", title: "Cambios guardados" });
     });
   }
 
@@ -180,7 +199,10 @@ export function EditTaskForm({
   return (
     <Card>
       <CardContent className="p-4 sm:p-6">
-        <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="flex flex-col gap-4">
+        <form
+          onSubmit={form.handleSubmit(onSubmit, onInvalid)}
+          className="flex flex-col gap-4"
+        >
           <div className="flex flex-col gap-2">
             <Label htmlFor="edit-title">Título</Label>
             <Input
@@ -211,13 +233,14 @@ export function EditTaskForm({
             <div className="flex flex-col gap-2">
               <Label>Estado</Label>
               <Select
+                items={STATUS_ITEMS}
                 value={watchedStatus}
                 disabled={readOnly}
                 onValueChange={(v) =>
-                  v && form.setValue("status", v as Task["status"], { shouldDirty: true })
+                  v && form.setValue("status", v as Task["status"])
                 }
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label="Estado" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -233,13 +256,14 @@ export function EditTaskForm({
             <div className="flex flex-col gap-2">
               <Label>Prioridad</Label>
               <Select
+                items={PRIORITY_ITEMS}
                 value={watchedPriority}
                 disabled={readOnly}
                 onValueChange={(v) =>
-                  v && form.setValue("priority", v as Task["priority"], { shouldDirty: true })
+                  v && form.setValue("priority", v as Task["priority"])
                 }
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label="Prioridad" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -257,9 +281,9 @@ export function EditTaskForm({
               <Select
                 value={watchedProjectId ?? ""}
                 disabled={readOnly}
-                onValueChange={(v) => form.setValue("projectId", v ?? "", { shouldDirty: true })}
+                onValueChange={(v) => form.setValue("projectId", v ?? "")}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label="Proyecto" className="w-full">
                   <SelectValue>{selectedProjectLabel}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
@@ -277,9 +301,9 @@ export function EditTaskForm({
               <Select
                 value={watchedAssigneeId ?? ""}
                 disabled={readOnly}
-                onValueChange={(v) => form.setValue("assigneeId", v || null, { shouldDirty: true })}
+                onValueChange={(v) => form.setValue("assigneeId", v || null)}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label="Asignado a" className="w-full">
                   <SelectValue>{selectedAssigneeLabel}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
@@ -294,36 +318,57 @@ export function EditTaskForm({
 
             <div className="flex flex-col gap-2">
               <Label htmlFor="edit-dueDate">Fecha de vencimiento</Label>
-              <Input
-                id="edit-dueDate"
-                type="date"
-                disabled={readOnly}
-                {...form.register("dueDate")}
+              <Controller
+                control={form.control}
+                name="dueDate"
+                render={({ field }) => (
+                  <DateField
+                    id="edit-dueDate"
+                    label="Fecha de vencimiento"
+                    value={field.value ?? ""}
+                    onChange={field.onChange}
+                    disabled={readOnly}
+                  />
+                )}
               />
             </div>
 
             <div className="flex flex-col gap-2">
               <Label htmlFor="edit-startDate">Fecha de inicio</Label>
-              <Input
-                id="edit-startDate"
-                type="date"
-                disabled={readOnly}
-                {...form.register("startDate")}
+              <Controller
+                control={form.control}
+                name="startDate"
+                render={({ field }) => (
+                  <DateField
+                    id="edit-startDate"
+                    label="Fecha de inicio"
+                    value={field.value ?? ""}
+                    onChange={field.onChange}
+                    disabled={readOnly}
+                  />
+                )}
               />
             </div>
 
             <div className="flex flex-col gap-2">
               <Label htmlFor="edit-reminderAt">Recordatorio</Label>
-              <Input
-                id="edit-reminderAt"
-                type="datetime-local"
-                disabled={readOnly}
-                {...form.register("reminderAt")}
+              <Controller
+                control={form.control}
+                name="reminderAt"
+                render={({ field }) => (
+                  <DateTimeField
+                    id="edit-reminderAt"
+                    label="Recordatorio"
+                    value={field.value ?? ""}
+                    onChange={field.onChange}
+                    disabled={readOnly}
+                  />
+                )}
               />
             </div>
           </div>
 
-          {allCategories.length > 0 && (
+          {isOwner && allCategories.length > 0 && (
             <div className="flex flex-col gap-2">
               <Label>Categorías</Label>
               {readOnly ? (
@@ -334,11 +379,7 @@ export function EditTaskForm({
                       <span
                         key={category.id}
                         className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium"
-                        style={{
-                          backgroundColor: category.color + "30",
-                          color: category.color,
-                          borderColor: category.color,
-                        }}
+                        style={categoryStyle(category.color)}
                       >
                         {category.name}
                       </span>
@@ -350,20 +391,15 @@ export function EditTaskForm({
                     <button
                       key={category.id}
                       type="button"
+                      aria-pressed={taskCategoryIds.includes(category.id)}
                       disabled={isPending}
                       onClick={() => toggleCategory(category.id)}
                       className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors disabled:opacity-50"
-                      style={{
-                        backgroundColor: taskCategoryIds.includes(category.id)
-                          ? category.color + "30"
-                          : "transparent",
-                        color: taskCategoryIds.includes(category.id)
-                          ? category.color
-                          : undefined,
-                        borderColor: taskCategoryIds.includes(category.id)
-                          ? category.color
-                          : undefined,
-                      }}
+                      style={
+                        taskCategoryIds.includes(category.id)
+                          ? categoryStyle(category.color)
+                          : undefined
+                      }
                     >
                       {category.name}
                     </button>
@@ -373,9 +409,23 @@ export function EditTaskForm({
             </div>
           )}
 
-          {!readOnly && (
+          {pdfUrl && (readOnly || !isOwner) && (
             <div className="flex flex-col gap-2">
-              <Label>PDF Adjunto</Label>
+              <Label>PDF adjunto</Label>
+              <a
+                href={pdfUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="truncate text-sm font-medium text-primary hover:underline"
+              >
+                {pdfName ?? "Ver PDF"}
+              </a>
+            </div>
+          )}
+
+          {!readOnly && isOwner && (
+            <div className="flex flex-col gap-2">
+              <Label>PDF adjunto</Label>
               <PdfUpload
                 taskId={task.id}
                 currentPdfUrl={pdfUrl}

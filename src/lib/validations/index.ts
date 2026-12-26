@@ -78,16 +78,18 @@ export const createCategorySchema = z.object({
 // Los usuarios se guardan en minúsculas: la invitación debe buscar igual.
 const inviteEmail = z.string().trim().toLowerCase().email("Email inválido");
 
+const projectRole = z.enum(["co_owner", "member", "viewer"]);
+
 export const inviteMemberSchema = z.object({
   projectId: z.string().min(1),
   email: inviteEmail,
-  role: z.enum(["viewer", "editor"]).default("viewer"),
+  role: projectRole.default("member"),
 });
 
 export const updateMemberRoleSchema = z.object({
   projectId: z.string().min(1),
   memberUserId: z.string().min(1),
-  role: z.enum(["viewer", "editor"]),
+  role: projectRole,
 });
 
 export const createCommentSchema = z.object({
@@ -130,6 +132,43 @@ export const updateWorkspaceMemberRoleSchema = z.object({
   role: z.enum(["admin", "member", "viewer"]),
 });
 
+const timeRange = {
+  startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Hora inválida"),
+  endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Hora inválida"),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Color inválido"),
+};
+const weekday = z.number().int().min(0).max(6);
+const endsAfterStart = (data: { startTime: string; endTime: string }) =>
+  data.startTime < data.endTime;
+const endsAfterStartError = {
+  message: "La hora de fin debe ser posterior a la de inicio",
+  path: ["endTime"],
+};
+
+export const scheduleBlockSchema = z
+  .object({
+    name: z.string().trim().min(1, "El nombre es requerido").max(200),
+    dayOfWeek: weekday,
+    ...timeRange,
+  })
+  .refine(endsAfterStart, endsAfterStartError);
+
+export const calendarEventSchema = z
+  .object({
+    title: z.string().trim().min(1, "El título es requerido").max(200),
+    date: z.iso.date("Fecha inválida").nullable(),
+    dayOfWeek: weekday.nullable(),
+    ...timeRange,
+  })
+  .refine(endsAfterStart, endsAfterStartError)
+  // Sin fecha ni día no aparecería en ninguna parte del calendario.
+  .refine((data) => data.date !== null || data.dayOfWeek !== null, {
+    message: "Elige una fecha",
+    path: ["date"],
+  });
+
+export type ScheduleBlockInput = z.infer<typeof scheduleBlockSchema>;
+export type CalendarEventInput = z.infer<typeof calendarEventSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;

@@ -1,5 +1,6 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, UserRound } from "lucide-react";
@@ -29,18 +30,13 @@ export function WorkspaceFilter({
 
   function selectWorkspace(wsId: string | null) {
     startTransition(async () => {
-      await setActiveWorkspace(wsId);
+      await attempt(setActiveWorkspace(wsId));
       router.refresh();
     });
   }
 
   return (
-    <div
-      className={cn(
-        "flex flex-wrap items-center gap-2",
-        className
-      )}
-    >
+    <div className={cn("flex flex-wrap items-center gap-2", className)}>
       <button
         onClick={() => selectWorkspace(null)}
         disabled={isPending}

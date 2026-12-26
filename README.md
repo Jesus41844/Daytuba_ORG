@@ -17,7 +17,7 @@ Plataforma de gestión de tareas para estudiantes UTP, construida con Next.js 16
 
 ## Características
 
-- **Autenticación** — Email/password con bcrypt, sesiones en BD con cookie httpOnly (7 días)
+- **Autenticación** — Email/password con bcrypt, sesiones en BD con cookie httpOnly (caduca tras 7 días sin uso)
 - **Tareas** — CRUD completo, estados (pending/in-progress/completed/cancelled), prioridades, fechas, horas estimadas
 - **Proyectos** — Organizar tareas en grupos, colorear, reordenar, editar/eliminar inline
 - **Categorías** — Labels multi-selección para filtrar tareas, gestión inline (crear/editar/eliminar con color)
@@ -50,7 +50,7 @@ src/
 ├── db/
 │   ├── schema.ts        # Esquema Drizzle (15 tablas)
 │   ├── mappers.ts       # Filas → tipos de dominio
-│   └── index.ts         # Pool postgres.js + cliente Drizzle
+│   └── index.ts         # Pool pg + cliente Drizzle
 ├── features/
 │   ├── auth/            # Login, register, sesión, perfil, password
 │   ├── tasks/           # CRUD + calendario + kanban + horario
@@ -197,3 +197,11 @@ La app corre como usuario no-root, escucha en el puerto 3000 (`HOSTNAME=0.0.0.0`
 ## Licencia
 
 Proyecto privado — Daytuba.
+
+## MCP (Claude, Codex)
+
+`POST /api/mcp` expone tareas, proyectos y agenda con los permisos del usuario.
+La clave se crea en Configuración → "Conectar con Claude o Codex" y viaja en
+`Authorization: Bearer`. Con clave de solo lectura, las herramientas de escritura
+no existen. A propósito no se puede borrar, invitar ni asignar a otros: el texto
+de Moodle o de otros miembros podría traer instrucciones maliciosas.

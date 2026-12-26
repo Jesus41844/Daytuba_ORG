@@ -1,6 +1,6 @@
 "use server";
 
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, count, desc, eq, isNull } from "drizzle-orm";
 
 import { db } from "@/db";
 import { mapNotification } from "@/db/mappers";
@@ -26,8 +26,8 @@ export async function getNotifications(
 export async function getUnreadNotificationCount(): Promise<number> {
   const session = await requireSession();
 
-  const rows = await db
-    .select({ id: notifications.id })
+  const [row] = await db
+    .select({ total: count() })
     .from(notifications)
     .where(
       and(
@@ -36,7 +36,7 @@ export async function getUnreadNotificationCount(): Promise<number> {
       )
     );
 
-  return rows.length;
+  return row!.total;
 }
 
 export type ReminderPreferences = {

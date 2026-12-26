@@ -16,7 +16,16 @@ export type TaskRecurrence =
 export type TaskSource = "manual" | "moodle";
 export type MoodlePlatform = "ecampus" | "campusvirtual" | "virtualutp";
 
-export type ProjectMemberRole = "viewer" | "editor";
+export type ProjectMemberRole = "co_owner" | "member" | "viewer";
+export type ProjectRole = "owner" | ProjectMemberRole;
+export type ApprovalAction =
+  | "invite"
+  | "member_role"
+  | "member_remove"
+  | "project_update"
+  | "project_delete";
+// "pending": la solicitud espera la aprobación del owner.
+export type ManageResult = { status: "done" | "pending" };
 export type WorkspaceRole = "admin" | "member" | "viewer";
 
 export interface Task {
@@ -52,6 +61,23 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
 }
+
+// Lo que las listas mandan al navegador; un Task completo también vale.
+export type TaskSummary = Pick<
+  Task,
+  | "id"
+  | "projectId"
+  | "title"
+  | "status"
+  | "priority"
+  | "assigneeName"
+  | "dueDate"
+  | "reminderAt"
+  | "isArchived"
+  | "categories"
+  | "source"
+  | "updatedAt"
+>;
 
 export interface Project {
   id: string;
@@ -111,6 +137,7 @@ export interface TaskComment {
 
 export type NotificationType =
   | "invite"
+  | "approval"
   | "comment"
   | "assignment"
   | "reminder"

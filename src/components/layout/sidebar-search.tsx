@@ -7,14 +7,7 @@ import { formatDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { searchTasks } from "@/features/tasks/queries";
 import type { Task } from "@/types";
-
-const STATUS_LABELS: Record<string, string> = {
-  pending: "Pendiente",
-  in_progress: "En progreso",
-  review: "En revisión",
-  completed: "Completada",
-  cancelled: "Cancelada",
-};
+import { STATUS_LABELS } from "@/features/tasks/lib/task-labels";
 
 export function SidebarSearch() {
   const router = useRouter();
@@ -100,7 +93,8 @@ export function SidebarSearch() {
           onChange={(e) => handleChange(e.target.value)}
           onFocus={() => query.trim() && setOpen(true)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && results[0]) handleSelect(results[0]);
+            if (e.key === "Escape") setOpen(false);
+            if (e.key === "Enter" && !isSearching && results[0]) handleSelect(results[0]);
           }}
           placeholder="Buscar tarea..."
           aria-label="Buscar tarea"
@@ -132,7 +126,7 @@ export function SidebarSearch() {
                   </span>
                   <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
                     <span className={cn("rounded-full px-1.5 ring-1 ring-border/50")}>
-                      {STATUS_LABELS[task.status] ?? task.status}
+                      {STATUS_LABELS[task.status]}
                     </span>
                     {task.dueDate && (
                       <span suppressHydrationWarning className="flex items-center gap-1">

@@ -2,7 +2,6 @@
 
 import { desc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 
 import { db } from "@/db";
 import { mapTask } from "@/db/mappers";
@@ -10,41 +9,20 @@ import { tasks } from "@/db/schema";
 import type { Task } from "@/types";
 import { requireSession, type AuthUser } from "@/lib/auth/session";
 import {
-  getAccessibleProjectIds,
   getProjectAccess,
   requireTaskAccess,
 } from "@/lib/access";
 import { parseAppDate } from "@/lib/dates";
 import { getAssignableUsers } from "./queries";
 import { createNotification } from "@/features/notifications/service";
-import {
-  type ActionResult,
-  AppError,
-  ConflictError,
-  NotFoundError,
-} from "@/lib/errors";
+import { toActionError, validationResult } from "@/lib/action-errors";
+import { type ActionResult, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import {
   createTaskSchema,
   updateTaskSchema,
   type CreateTaskInput,
   type UpdateTaskInput,
 } from "@/lib/validations";
-
-function toActionError(error: unknown): ActionResult<never> {
-  if (error instanceof AppError) {
-    return { success: false, error: error.message, code: error.code };
-  }
-  console.error(error);
-  return { success: false, error: "Ocurrió un error inesperado" };
-}
-
-function validationResult(error: z.ZodError): ActionResult<never> {
-  return {
-    success: false,
-    error: "Error de validación",
-    errors: z.flattenError(error).fieldErrors as Record<string, string[]>,
-  };
-}
 
 async function findUserTask(id: string, opts: { write?: boolean } = {}) {
   const session = await requireSession();
@@ -61,6 +39,17 @@ async function findUserTask(id: string, opts: { write?: boolean } = {}) {
   await requireTaskAccess(row, { write: opts.write });
 
   return { session, row };
+}
+
+async function requireWritableProject(
+  projectId: string,
+  session: AuthUser
+): Promise<void> {
+  const access = await getProjectAccess(projectId, session);
+  if (!access) throw new ForbiddenError("No tienes acceso a este proyecto");
+  if (!access.readWrite) {
+    throw new ForbiddenError("No tienes permisos de edición en este proyecto");
+  }
 }
 
 async function getNextSortOrder(userId: string): Promise<number> {
@@ -111,20 +100,7 @@ export async function createTask(
     if (!parsed.success) return validationResult(parsed.error);
 
     if (parsed.data.projectId) {
-      const accessible = await getAccessibleProjectIds(session);
-      if (!accessible.includes(parsed.data.projectId)) {
-        return {
-          success: false,
-          error: "No tienes acceso a este proyecto",
-        };
-      }
-      const access = await getProjectAccess(parsed.data.projectId, session);
-      if (!access || !access.readWrite) {
-        return {
-          success: false,
-          error: "No tienes permisos de edición en este proyecto",
-        };
-      }
+      await requireWritableProject(parsed.data.projectId, session);
     }
 
     let assigneeName = "";
@@ -177,10 +153,7 @@ export async function createTask(
       );
     }
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/inbox");
-    revalidatePath("/dashboard");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapTask(inserted[0]!) };
   } catch (error) {
     return toActionError(error);
@@ -199,24 +172,8 @@ export async function updateTask(
 
     const values: Partial<typeof tasks.$inferInsert> = {};
 
-    if (parsed.data.projectId !== undefined && parsed.data.projectId) {
-      const accessible = await getAccessibleProjectIds(session);
-      if (!accessible.includes(parsed.data.projectId)) {
-        return {
-          success: false,
-          error: "No tienes acceso a este proyecto",
-        };
-      }
-      const destinationAccess = await getProjectAccess(
-        parsed.data.projectId,
-        session
-      );
-      if (!destinationAccess || !destinationAccess.readWrite) {
-        return {
-          success: false,
-          error: "No tienes permisos de edición en este proyecto",
-        };
-      }
+    if (parsed.data.projectId) {
+      await requireWritableProject(parsed.data.projectId, session);
     }
 
     if (parsed.data.assigneeId !== undefined) {
@@ -296,11 +253,7 @@ export async function updateTask(
       );
     }
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath(`/dashboard/tasks/${id}`);
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/inbox");
-    revalidatePath("/dashboard");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapTask(updated[0]!) };
   } catch (error) {
     return toActionError(error);
@@ -320,10 +273,7 @@ export async function deleteTask(id: string): Promise<ActionResult> {
       await db.delete(tasks).where(eq(tasks.id, id));
     }
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/inbox");
-    revalidatePath("/dashboard");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: undefined };
   } catch (error) {
     return toActionError(error);
@@ -357,11 +307,7 @@ export async function updateTaskStatus(
       .where(eq(tasks.id, id))
       .returning();
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath(`/dashboard/tasks/${id}`);
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/inbox");
-    revalidatePath("/dashboard");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapTask(updated[0]!) };
   } catch (error) {
     return toActionError(error);
@@ -378,11 +324,7 @@ export async function restoreTask(id: string): Promise<ActionResult<Task>> {
       .where(eq(tasks.id, id))
       .returning();
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath("/dashboard/tasks/archived");
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/inbox");
-    revalidatePath("/dashboard");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapTask(updated[0]!) };
   } catch (error) {
     return toActionError(error);

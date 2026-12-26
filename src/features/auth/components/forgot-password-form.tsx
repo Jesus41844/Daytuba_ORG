@@ -1,5 +1,6 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { useState } from "react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
@@ -25,7 +26,7 @@ export function ForgotPasswordForm() {
   const pending = form.formState.isSubmitting;
 
   async function onSubmit({ email }: Pick<LoginInput, "email">) {
-    const result = await requestPasswordReset(email);
+    const result = await attempt(requestPasswordReset(email));
     if (result.success) {
       setSent(true);
     } else {
@@ -42,7 +43,8 @@ export function ForgotPasswordForm() {
       {sent ? (
         <p role="status" className="text-sm">
           Si existe una cuenta con ese correo, te enviamos un enlace para
-          restablecer la contraseña. Vale durante 1 hora; revisa también el spam.
+          restablecer la contraseña. Vale durante 1 hora; revisa también el
+          spam.
         </p>
       ) : (
         <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">

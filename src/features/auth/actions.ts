@@ -1,5 +1,6 @@
 "use server";
 
+import { safeRedirect } from "@/lib/auth/safe-redirect";
 import { randomBytes, randomUUID } from "node:crypto";
 import { compare, hash } from "bcryptjs";
 import { and, eq, gt } from "drizzle-orm";
@@ -11,6 +12,7 @@ import { z } from "zod";
 
 import { db } from "@/db";
 import { passwordResetTokens, sessions, users } from "@/db/schema";
+import { revokeUserApiKeys } from "@/lib/api-keys";
 import {
   createUserSession,
   destroyCurrentSession,
@@ -45,7 +47,8 @@ const changePasswordSchema = z.object({
 
 export async function login(
   email: string,
-  password: string
+  password: string,
+  redirectTo?: string | null
 ): Promise<ActionResult<void>> {
   const parsed = loginSchema.safeParse({ email, password });
   if (!parsed.success) {
@@ -100,7 +103,7 @@ export async function login(
     };
   }
 
-  redirect("/dashboard");
+  redirect(safeRedirect(redirectTo));
 }
 
 export async function register(
@@ -236,6 +239,8 @@ export async function changePassword(data: {
       .where(eq(users.id, session.uid));
 
     await destroyOtherSessions(session.uid);
+    // Después de cerrar sesiones: así una robada no crea otra clave entremedias.
+    await revokeUserApiKeys(session.uid);
     await db
       .delete(passwordResetTokens)
       .where(eq(passwordResetTokens.userId, session.uid));
@@ -342,6 +347,7 @@ export async function resetPassword(
         .delete(passwordResetTokens)
         .where(eq(passwordResetTokens.userId, row.userId));
       await tx.delete(sessions).where(eq(sessions.userId, row.userId));
+      await revokeUserApiKeys(row.userId, tx);
       return true;
     });
 

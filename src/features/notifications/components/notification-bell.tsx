@@ -8,6 +8,7 @@ import {
   CheckCheck,
   ClipboardList,
   Info,
+  ShieldQuestion,
   MessageSquare,
   UserPlus,
 } from "lucide-react";
@@ -20,16 +21,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { timeAgo } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import type { AppNotification } from "@/types";
-import {
-  getNotifications,
-  getUnreadNotificationCount,
-} from "@/features/notifications/queries";
+import { getNotifications } from "@/features/notifications/queries";
 import {
   markAllNotificationsRead,
   markNotificationRead,
-  processDueReminders,
 } from "@/features/notifications/actions";
 
 const POLL_INTERVAL_MS = 60_000;
@@ -40,33 +38,27 @@ const TYPE_ICONS: Record<AppNotification["type"], React.ElementType> = {
   assignment: ClipboardList,
   reminder: BellRing,
   info: Info,
+  approval: ShieldQuestion,
 };
 
-function timeAgo(value: string): string {
-  const diff = Date.now() - new Date(value).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "ahora";
-  if (mins < 60) return `hace ${mins} min`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `hace ${hours} h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `hace ${days} d`;
-  return new Date(value).toLocaleDateString("es-PA", {
-    day: "numeric",
-    month: "short",
-  });
-}
-
-export function NotificationBell({ compact = false }: { compact?: boolean }) {
+export function NotificationBell() {
   const [open, setOpen] = React.useState(false);
   const [items, setItems] = React.useState<AppNotification[]>([]);
   const [unread, setUnread] = React.useState(0);
   const [loading, setLoading] = React.useState(false);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
 
   const refreshCount = React.useCallback(async () => {
+    // Hay una campana en móvil y otra en escritorio: solo consulta la que se ve.
+    if (!triggerRef.current?.offsetParent) return;
     try {
-      setUnread(await getUnreadNotificationCount());
-      void processDueReminders();
+      // GET y no server actions: esas van en fila y frenarían los clics.
+      const response = await fetch("/api/pulse");
+      if (!response.ok) return;
+      const { unread, pending } = await response.json();
+      setUnread(unread);
+      // Número sobre el ícono de la app instalada, donde el sistema lo admite.
+      if ("setAppBadge" in navigator) await navigator.setAppBadge(pending);
     } catch {
       // silencioso: la campana nunca debe romper la navegación
     }
@@ -74,10 +66,15 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
 
   React.useEffect(() => {
     const initial = setTimeout(() => void refreshCount(), 0);
-    const timer = setInterval(() => void refreshCount(), POLL_INTERVAL_MS);
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") void refreshCount();
+    };
+    const timer = setInterval(refreshIfVisible, POLL_INTERVAL_MS);
+    document.addEventListener("visibilitychange", refreshIfVisible);
     return () => {
       clearTimeout(initial);
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
     };
   }, [refreshCount]);
 
@@ -124,6 +121,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
   return (
     <DropdownMenu open={open} onOpenChange={handleOpenChange}>
       <DropdownMenuTrigger
+        ref={triggerRef}
         render={
           <Button
             variant="ghost"
@@ -133,11 +131,12 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
                 ? `Notificaciones, ${unread} sin leer`
                 : "Notificaciones"
             }
-            className={cn("relative", compact ? "size-9" : "size-9")}
+            title="Notificaciones"
+            className="group/bell relative"
           />
         }
       >
-        <Bell className="size-4" />
+        <Bell className="group-hover/bell:animate-swing motion-reduce:animate-none!" />
         {unread > 0 && (
           <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-white">
             {unread > 99 ? "99+" : unread}

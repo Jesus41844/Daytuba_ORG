@@ -56,3 +56,33 @@ export function formatDate(
     timeZone: TIME_ZONE,
   }).format(new Date(value));
 }
+
+/** "Hoy", "Mañana", "Ayer" o la fecha, con año solo si no es el actual. */
+export function formatDueDate(
+  value: string | Date,
+  now: Date = new Date()
+): string {
+  const day = dateKey(value);
+  const today = dateKey(now);
+  const days = Math.round((Date.parse(day) - Date.parse(today)) / 86_400_000);
+  if (days === 0) return "Hoy";
+  if (days === 1) return "Mañana";
+  if (days === -1) return "Ayer";
+  return formatDate(value, {
+    day: "numeric",
+    month: "short",
+    year: day.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric",
+  });
+}
+
+export function timeAgo(value: string): string {
+  const diff = Date.now() - new Date(value).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "ahora";
+  if (mins < 60) return `hace ${mins} min`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `hace ${hours} h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `hace ${days} d`;
+  return formatDate(value, { day: "numeric", month: "short" });
+}

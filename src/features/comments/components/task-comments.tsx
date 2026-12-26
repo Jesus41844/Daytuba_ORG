@@ -1,9 +1,10 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { Loader2, MessageSquare, Trash2 } from "lucide-react";
 
+import { timeAgo } from "@/lib/dates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -17,28 +18,12 @@ type TaskCommentsProps = {
   canComment: boolean;
 };
 
-function timeAgo(value: string): string {
-  const diff = Date.now() - new Date(value).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "ahora";
-  if (mins < 60) return `hace ${mins} min`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `hace ${hours} h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `hace ${days} d`;
-  return new Date(value).toLocaleDateString("es-PE", {
-    day: "numeric",
-    month: "short",
-  });
-}
-
 export function TaskComments({
   taskId,
   comments: initialComments,
   currentUserId,
   canComment,
 }: TaskCommentsProps) {
-  const router = useRouter();
   const [comments, setComments] = useState<TaskComment[]>(initialComments);
   const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -51,17 +36,18 @@ export function TaskComments({
     setError(null);
 
     startTransition(async () => {
-      const result = await createComment({
-        taskId,
-        body: body.trim(),
-      });
+      const result = await attempt(
+        createComment({
+          taskId,
+          body: body.trim(),
+        })
+      );
       if (!result.success) {
         setError(result.error);
         return;
       }
       setComments((prev) => [...prev, result.data]);
       setBody("");
-      router.refresh();
     });
   }
 
@@ -69,10 +55,13 @@ export function TaskComments({
     if (!window.confirm("¿Eliminar este comentario?")) return;
     setPendingId(commentId);
     startTransition(async () => {
-      await deleteComment(commentId);
-      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      const result = await attempt(deleteComment(commentId));
       setPendingId(null);
-      router.refresh();
+      if (!result.success) {
+        setError(result.error);
+        return;
+      }
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
     });
   }
 
@@ -80,10 +69,8 @@ export function TaskComments({
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-2">
         <MessageSquare className="size-4 text-muted-foreground" />
-        <h3 className="text-sm font-semibold">Comentarios</h3>
-        <span className="text-xs text-muted-foreground">
-          {comments.length}
-        </span>
+        <h2 className="text-sm font-semibold">Comentarios</h2>
+        <span className="text-xs text-muted-foreground">{comments.length}</span>
       </div>
 
       <div className="flex flex-col gap-3">
@@ -96,7 +83,9 @@ export function TaskComments({
             <div key={comment.id} className="flex gap-2">
               <Avatar className="size-7 shrink-0">
                 <AvatarFallback className="text-[10px]">
-                  {(comment.authorName || comment.authorEmail).slice(0, 2).toUpperCase()}
+                  {(comment.authorName || comment.authorEmail)
+                    .slice(0, 2)
+                    .toUpperCase()}
                 </AvatarFallback>
               </Avatar>
               <div className="min-w-0 flex-1 rounded-lg bg-muted/60 px-3 py-2">
@@ -139,14 +128,11 @@ export function TaskComments({
           <Input
             value={body}
             onChange={(e) => setBody(e.target.value)}
+            aria-label="Comentario"
             placeholder="Escribe un comentario..."
             className="flex-1"
           />
-          <Button
-            type="submit"
-            size="sm"
-            disabled={isPending || !body.trim()}
-          >
+          <Button type="submit" size="sm" disabled={isPending || !body.trim()}>
             {isPending && <Loader2 className="size-4 animate-spin" />}
             Comentar
           </Button>

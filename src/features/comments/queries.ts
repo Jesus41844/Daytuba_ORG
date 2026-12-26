@@ -3,19 +3,13 @@
 import { asc, eq } from "drizzle-orm";
 
 import { db } from "@/db";
-import { taskComments, tasks, users } from "@/db/schema";
+import { taskComments, users } from "@/db/schema";
 import type { TaskComment } from "@/types";
-import { requireTaskAccess } from "@/lib/access";
+import { getTaskRow, requireTaskAccess } from "@/lib/access";
 import { NotFoundError } from "@/lib/errors";
 
 export async function getTaskComments(taskId: string): Promise<TaskComment[]> {
-  const taskRows = await db
-    .select({ userId: tasks.userId, projectId: tasks.projectId })
-    .from(tasks)
-    .where(eq(tasks.id, taskId))
-    .limit(1);
-
-  const task = taskRows[0];
+  const task = await getTaskRow(taskId);
   if (!task) throw new NotFoundError("La tarea");
   await requireTaskAccess(task);
 

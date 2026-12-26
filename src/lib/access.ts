@@ -1,19 +1,15 @@
-import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
+import { cache } from "react";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 
 import { db } from "@/db";
-import {
-  projects,
-  projectMembers,
-  tasks,
-  workspaceMembers,
-} from "@/db/schema";
+import { projects, projectMembers, tasks, workspaceMembers } from "@/db/schema";
 import { requireSession, type AuthUser } from "@/lib/auth/session";
 import { ForbiddenError, NotFoundError } from "@/lib/errors";
-import type { ProjectMemberRole, WorkspaceRole } from "@/types";
+import type { ProjectRole, WorkspaceRole } from "@/types";
 
 export type ProjectAccess = {
-  role: "owner" | ProjectMemberRole;
+  role: ProjectRole;
   readWrite: boolean;
 };
 
@@ -22,107 +18,165 @@ export type WorkspaceAccess = {
   readWrite: boolean;
 };
 
-export async function getWorkspaceRole(
-  workspaceId: string,
+export const getWorkspaceRole = cache(
+  async (
+    workspaceId: string,
+    userId: string
+  ): Promise<WorkspaceRole | null> => {
+    const rows = await db
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, userId)
+        )
+      )
+      .limit(1);
+
+    return rows[0]?.role ?? null;
+  }
+);
+
+/**
+ * Condición sobre `projects`: propio, compartido o de un espacio del usuario.
+ * Va dentro de cada consulta para no gastar un viaje previo a la base.
+ */
+export function accessibleProject(userId: string): SQL {
+  return or(
+    eq(projects.userId, userId),
+    inArray(
+      projects.id,
+      db
+        .select({ id: projectMembers.projectId })
+        .from(projectMembers)
+        .where(eq(projectMembers.userId, userId))
+    ),
+    inArray(
+      projects.workspaceId,
+      db
+        .select({ id: workspaceMembers.workspaceId })
+        .from(workspaceMembers)
+        .where(eq(workspaceMembers.userId, userId))
+    )
+  )!;
+}
+
+/** Proyectos propios, compartidos y de sus espacios, con el rol efectivo. */
+export async function getAccessibleProjects(
   userId: string
-): Promise<WorkspaceRole | null> {
+): Promise<{ id: string; role: ProjectRole }[]> {
   const rows = await db
-    .select({ role: workspaceMembers.role })
-    .from(workspaceMembers)
-    .where(
+    .select({
+      id: projects.id,
+      ownerId: projects.userId,
+      memberRole: projectMembers.role,
+      workspaceRole: workspaceMembers.role,
+    })
+    .from(projects)
+    .leftJoin(
+      projectMembers,
       and(
-        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(projectMembers.projectId, projects.id),
+        eq(projectMembers.userId, userId)
+      )
+    )
+    .leftJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, projects.workspaceId),
         eq(workspaceMembers.userId, userId)
       )
     )
-    .limit(1);
+    .where(accessibleProject(userId));
 
-  return rows[0]?.role ?? null;
+  return rows.flatMap((row) => {
+    const role =
+      row.ownerId === userId
+        ? "owner"
+        : resolveProjectRole(row.workspaceRole, row.memberRole);
+    return role ? [{ id: row.id, role }] : [];
+  });
 }
 
-export async function getAccessibleProjectIds(
-  session: AuthUser
-): Promise<string[]> {
-  if (!session) return [];
+const ROLE_RANK: Record<ProjectRole, number> = {
+  viewer: 0,
+  member: 1,
+  co_owner: 2,
+  owner: 3,
+};
 
-  const [owned, memberships, wsMemberships] = await Promise.all([
-    db
-      .select({ id: projects.id })
-      .from(projects)
-      .where(eq(projects.userId, session.uid)),
-    db
-      .select({ projectId: projectMembers.projectId })
-      .from(projectMembers)
-      .where(eq(projectMembers.userId, session.uid)),
-    db
-      .select({ workspaceId: workspaceMembers.workspaceId })
-      .from(workspaceMembers)
-      .where(eq(workspaceMembers.userId, session.uid)),
-  ]);
+const FROM_WORKSPACE: Record<WorkspaceRole, ProjectRole> = {
+  admin: "co_owner",
+  member: "member",
+  viewer: "viewer",
+};
 
-  const ids = new Set<string>();
-  for (const row of owned) ids.add(row.id);
-  for (const row of memberships) ids.add(row.projectId);
-
-  if (wsMemberships.length > 0) {
-    const workspaceIds = wsMemberships.map((row) => row.workspaceId);
-    const wsProjects = await db
-      .select({ id: projects.id })
-      .from(projects)
-      .where(
-        and(
-          inArray(projects.workspaceId, workspaceIds),
-          isNotNull(projects.workspaceId)
-        )
-      );
-    for (const row of wsProjects) ids.add(row.id);
-  }
-
-  return [...ids];
+/** Con rol de espacio y de proyecto a la vez, gana el mayor. */
+export function resolveProjectRole(
+  workspaceRole?: WorkspaceRole | null,
+  memberRole?: ProjectRole | null
+): ProjectRole | null {
+  const inherited = workspaceRole ? FROM_WORKSPACE[workspaceRole] : null;
+  if (!inherited) return memberRole ?? null;
+  if (!memberRole) return inherited;
+  return ROLE_RANK[memberRole] > ROLE_RANK[inherited] ? memberRole : inherited;
 }
 
-export async function getProjectAccess(
+/** `executor` permite consultar dentro de una transacción. */
+export async function getProjectRole(
   projectId: string,
-  session: AuthUser
-): Promise<ProjectAccess | null> {
-  const project = await db
-    .select({ userId: projects.userId, workspaceId: projects.workspaceId })
+  userId: string,
+  executor: Pick<typeof db, "select"> = db
+): Promise<ProjectRole | null> {
+  const [row] = await executor
+    .select({
+      ownerId: projects.userId,
+      memberRole: projectMembers.role,
+      workspaceRole: workspaceMembers.role,
+    })
     .from(projects)
+    .leftJoin(
+      projectMembers,
+      and(
+        eq(projectMembers.projectId, projects.id),
+        eq(projectMembers.userId, userId)
+      )
+    )
+    .leftJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, projects.workspaceId),
+        eq(workspaceMembers.userId, userId)
+      )
+    )
     .where(eq(projects.id, projectId))
     .limit(1);
 
-  const row = project[0];
   if (!row) return null;
-
-  if (row.userId === session.uid) {
-    return { role: "owner", readWrite: true };
-  }
-
-  if (row.workspaceId) {
-    const wsRole = await getWorkspaceRole(row.workspaceId, session.uid);
-    if (wsRole) {
-      return {
-        role: wsRole === "viewer" ? "viewer" : "editor",
-        readWrite: wsRole !== "viewer",
-      };
-    }
-  }
-
-  const member = await db
-    .select({ role: projectMembers.role })
-    .from(projectMembers)
-    .where(
-      and(
-        eq(projectMembers.projectId, projectId),
-        eq(projectMembers.userId, session.uid)
-      )
-    )
-    .limit(1);
-
-  const role = member[0]?.role;
-  if (!role) return null;
-  return { role, readWrite: role === "editor" };
+  if (row.ownerId === userId) return "owner";
+  return resolveProjectRole(row.workspaceRole, row.memberRole);
 }
+
+export const getProjectAccess = cache(
+  async (
+    projectId: string,
+    session: AuthUser
+  ): Promise<ProjectAccess | null> => {
+    const role = await getProjectRole(projectId, session.uid);
+    return role ? { role, readWrite: role !== "viewer" } : null;
+  }
+);
+
+/** Sin control de acceso: quien la use debe llamar a canAccessTask. */
+export const getTaskRow = cache(async (taskId: string) => {
+  const rows = await db
+    .select()
+    .from(tasks)
+    .where(eq(tasks.id, taskId))
+    .limit(1);
+  return rows[0] ?? null;
+});
 
 export async function requireWorkspaceAccess(
   workspaceId: string,
@@ -167,28 +221,17 @@ export async function requireProjectAccess(
   return access;
 }
 
-export async function requireProjectOwner(
+/** El owner gestiona al momento; el co_owner solo mediante solicitud. */
+export async function requireProjectManager(
   projectId: string
-): Promise<void> {
+): Promise<{ session: AuthUser; isOwner: boolean }> {
   const session = await requireSession();
-  const project = await db
-    .select({ userId: projects.userId, workspaceId: projects.workspaceId })
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .limit(1);
-
-  const row = project[0];
-  if (!row) throw new NotFoundError("El proyecto");
-
-  if (row.userId === session.uid) return;
-
-  if (row.workspaceId) {
-    const wsRole = await getWorkspaceRole(row.workspaceId, session.uid);
-    if (wsRole === "admin" || wsRole === "member") return;
+  const role = await getProjectRole(projectId, session.uid);
+  if (!role) throw new NotFoundError("El proyecto");
+  if (role !== "owner" && role !== "co_owner") {
     throw new ForbiddenError("No tienes permisos para gestionar este proyecto");
   }
-
-  throw new ForbiddenError("Solo el propietario puede hacer esta acción");
+  return { session, isOwner: role === "owner" };
 }
 
 export async function canAccessTask(
@@ -206,9 +249,13 @@ export async function requireTaskAccess(
   opts: { write?: boolean } = {}
 ): Promise<ProjectAccess | null> {
   const session = await requireSession();
-  if (row.userId === session.uid) return { role: "owner", readWrite: true };
-  if (!row.projectId) throw new NotFoundError("La tarea");
-  const access = await getProjectAccess(row.projectId, session);
+  const own = row.userId === session.uid;
+  const access = row.projectId
+    ? await getProjectAccess(row.projectId, session)
+    : null;
+  // La tarea propia es editable, salvo que en su proyecto solo se tenga lectura.
+  if (own && access?.role !== "viewer")
+    return { role: "owner", readWrite: true };
   if (!access) throw new NotFoundError("La tarea");
   if (opts.write && !access.readWrite) {
     throw new ForbiddenError("No tienes permisos de edición en esta tarea");
@@ -216,11 +263,35 @@ export async function requireTaskAccess(
   return access;
 }
 
-export function buildTaskVisibility(
-  uid: string,
-  projectIds: string[]
-): SQL {
-  return projectIds.length > 0
-    ? or(eq(tasks.userId, uid), inArray(tasks.projectId, projectIds))!
-    : eq(tasks.userId, uid);
+/**
+ * Condición sobre `tasks` según el área: undefined = todas, null = Personal,
+ * id = ese espacio de trabajo.
+ */
+export function visibleTask(userId: string, workspaceId?: string | null): SQL {
+  const inProjects = inArray(
+    tasks.projectId,
+    db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(
+        and(
+          accessibleProject(userId),
+          workspaceId === undefined ? undefined : inWorkspace(workspaceId)
+        )
+      )
+  );
+  if (workspaceId === undefined) {
+    return or(eq(tasks.userId, userId), inProjects)!;
+  }
+  if (workspaceId !== null) return inProjects;
+  return or(
+    inProjects,
+    and(isNull(tasks.projectId), eq(tasks.userId, userId))
+  )!;
+}
+
+export function inWorkspace(workspaceId: string | null): SQL {
+  return workspaceId === null
+    ? isNull(projects.workspaceId)
+    : eq(projects.workspaceId, workspaceId);
 }

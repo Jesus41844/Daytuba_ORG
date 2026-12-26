@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq, max } from "drizzle-orm";
 
 import { db } from "@/db";
 import type { MoodleCredentialRow } from "@/db/schema";
@@ -15,28 +15,6 @@ import {
 import { parseAppDate } from "@/lib/dates";
 import { MOODLE_PLATFORMS } from "../types";
 import type { MoodleSyncResult } from "../types";
-
-async function getNextProjectSortOrder(userId: string): Promise<number> {
-  const rows = await db
-    .select({ sortOrder: projects.sortOrder })
-    .from(projects)
-    .where(eq(projects.userId, userId))
-    .orderBy(desc(projects.sortOrder))
-    .limit(1);
-
-  return (rows[0]?.sortOrder ?? -1) + 1;
-}
-
-async function getNextTaskSortOrder(userId: string): Promise<number> {
-  const rows = await db
-    .select({ sortOrder: tasks.sortOrder })
-    .from(tasks)
-    .where(eq(tasks.userId, userId))
-    .orderBy(desc(tasks.sortOrder))
-    .limit(1);
-
-  return (rows[0]?.sortOrder ?? -1) + 1;
-}
 
 /**
  * Núcleo de sincronización para una sola credencial de Moodle. No depende de
@@ -74,23 +52,43 @@ export async function syncMoodleCredentialRow(
   const projectMap = new Map<number, string>(); // courseId → projectId
   const errors: string[] = [];
 
+  // Lo ya importado se lee de una vez: consultar por curso y por evento hacía
+  // la sincronización muy lenta.
+  const [projectRows, taskRows, [projectMax], [taskMax]] = await Promise.all([
+    db
+      .select()
+      .from(projects)
+      .where(
+        and(eq(projects.userId, userId), eq(projects.moodlePlatform, platform))
+      ),
+    db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.userId, userId), eq(tasks.moodlePlatform, platform))),
+    db
+      .select({ value: max(projects.sortOrder) })
+      .from(projects)
+      .where(eq(projects.userId, userId)),
+    db
+      .select({ value: max(tasks.sortOrder) })
+      .from(tasks)
+      .where(eq(tasks.userId, userId)),
+  ]);
+  const projectByCourse = new Map(
+    projectRows.map((row) => [row.moodleCourseId, row])
+  );
+  const taskByAssignment = new Map(
+    taskRows.map((row) => [row.moodleAssignmentId, row])
+  );
+  let nextProjectOrder = (projectMax?.value ?? -1) + 1;
+  let nextTaskOrder = (taskMax?.value ?? -1) + 1;
+
   // Sync courses → projects
   for (const course of courses) {
     try {
-      const existing = await db
-        .select()
-        .from(projects)
-        .where(
-          and(
-            eq(projects.userId, userId),
-            eq(projects.moodleCourseId, String(course.id)),
-            eq(projects.moodlePlatform, platform)
-          )
-        )
-        .limit(1);
+      const current = projectByCourse.get(String(course.id));
 
-      if (existing[0]) {
-        const current = existing[0];
+      if (current) {
         projectMap.set(course.id, current.id);
         // Update name in case shortname changed
         if (current.name !== (course.shortname || course.fullname)) {
@@ -105,11 +103,10 @@ export async function syncMoodleCredentialRow(
             .where(eq(projects.id, current.id));
         }
       } else {
-        const sortNum = await getNextProjectSortOrder(userId);
         const projectData = moodleCourseToProject(course, platform, userId);
         const inserted = await db
           .insert(projects)
-          .values({ ...projectData, sortOrder: sortNum })
+          .values({ ...projectData, sortOrder: nextProjectOrder++ })
           .returning();
         projectMap.set(course.id, inserted[0]!.id);
       }
@@ -138,20 +135,9 @@ export async function syncMoodleCredentialRow(
       );
       const newDueDate = parseAppDate(taskData.dueDate);
 
-      const existing = await db
-        .select()
-        .from(tasks)
-        .where(
-          and(
-            eq(tasks.userId, userId),
-            eq(tasks.moodleAssignmentId, String(event.id)),
-            eq(tasks.moodlePlatform, platform)
-          )
-        )
-        .limit(1);
+      const current = taskByAssignment.get(String(event.id));
 
-      if (existing[0]) {
-        const current = existing[0];
+      if (current) {
         const changes = moodleChanges(current, {
           title: taskData.title,
           description: taskData.description,
@@ -176,7 +162,7 @@ export async function syncMoodleCredentialRow(
         const dueDateChanged = "dueDate" in changes;
         const titleChanged = "title" in changes;
         if (dueDateChanged || titleChanged) {
-          const changes = [
+          const summary = [
             dueDateChanged ? "cambió de fecha" : null,
             titleChanged ? `se renombró a "${taskData.title}"` : null,
           ].filter((v): v is string => v !== null);
@@ -185,22 +171,26 @@ export async function syncMoodleCredentialRow(
             userId,
             type: "info",
             title: "Moodle actualizó una tarea",
-            body: `"${current.title}" ${changes.join(" y ")}`,
+            body: `"${current.title}" ${summary.join(" y ")}`,
             url: `/dashboard/tasks/${current.id}`,
           });
         }
       } else {
-        await db.insert(tasks).values({
-          ...taskData,
-          startDate: null,
-          dueDate: newDueDate,
-          reminderAt: null,
-          moodleTitle: taskData.title,
-          moodleDescription: taskData.description,
-          moodleDueDate: newDueDate,
-          completedAt: null,
-          sortOrder: await getNextTaskSortOrder(userId),
-        });
+        const [inserted] = await db
+          .insert(tasks)
+          .values({
+            ...taskData,
+            startDate: null,
+            dueDate: newDueDate,
+            reminderAt: null,
+            moodleTitle: taskData.title,
+            moodleDescription: taskData.description,
+            moodleDueDate: newDueDate,
+            completedAt: null,
+            sortOrder: nextTaskOrder++,
+          })
+          .returning();
+        taskByAssignment.set(inserted!.moodleAssignmentId, inserted!);
       }
     } catch (err) {
       errors.push(

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useCallback } from "react";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { CalendarHeader } from "./calendar-header";
 import {
@@ -9,19 +10,39 @@ import {
   type CalendarFilterState,
 } from "./calendar-filters";
 import { MonthView } from "./month-view";
-import { WeekView } from "./week-view";
-import { DayView } from "./day-view";
-import { EventDialog } from "@/features/events/components/event-dialog";
-import type { Category, Project, Task } from "@/types";
+import { TimeGridView } from "./time-grid-view";
+import type { Category, Project, TaskSummary } from "@/types";
 import type { ScheduleBlock } from "@/features/schedule/types";
 import type { CalendarEvent } from "@/features/events/types";
 import { dateKey } from "@/lib/dates";
-import { parseDateKey } from "../lib/calendar-utils";
+import {
+  addMonths,
+  getWeekDates,
+  localDateKey,
+  parseDateKey,
+} from "../lib/calendar-utils";
+
+const EventDialog = dynamic(
+  () =>
+    import("@/features/events/components/event-dialog").then(
+      (m) => m.EventDialog
+    ),
+  {
+    loading: () => (
+      <div
+        role="status"
+        className="fixed inset-0 z-50 grid place-items-center bg-black/50 text-sm text-white"
+      >
+        Cargando…
+      </div>
+    ),
+  }
+);
 
 type ViewMode = "day" | "week" | "month";
 
 type CalendarViewProps = {
-  tasks: Task[];
+  tasks: TaskSummary[];
   scheduleBlocks: ScheduleBlock[];
   events: CalendarEvent[];
   projects: Project[];
@@ -38,20 +59,25 @@ export function CalendarView({
   const searchParams = useSearchParams();
 
   const initialDate = useMemo(() => {
-    const dateParam = searchParams.get("date");
-    if (dateParam) return parseDateKey(dateParam);
-    return new Date();
+    const date = parseDateKey(searchParams.get("date") ?? "");
+    return Number.isNaN(date.getTime()) ? new Date() : date;
   }, [searchParams]);
 
   const [currentDate, setCurrentDate] = useState(initialDate);
   const [viewMode, setViewMode] = useState<ViewMode>("month");
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [dialogInitialDate, setDialogInitialDate] = useState<string | undefined>();
-  const [dialogInitialStartTime, setDialogInitialStartTime] = useState<string | undefined>();
-  const [dialogInitialEndTime, setDialogInitialEndTime] = useState<string | undefined>();
-  const [dialogInitialDayOfWeek, setDialogInitialDayOfWeek] = useState<number | undefined>();
-  const [dialogEditingEvent, setDialogEditingEvent] = useState<CalendarEvent | null>(null);
+  const [dialogInitialDate, setDialogInitialDate] = useState<
+    string | undefined
+  >();
+  const [dialogInitialStartTime, setDialogInitialStartTime] = useState<
+    string | undefined
+  >();
+  const [dialogInitialEndTime, setDialogInitialEndTime] = useState<
+    string | undefined
+  >();
+  const [dialogEditingEvent, setDialogEditingEvent] =
+    useState<CalendarEvent | null>(null);
 
   const [localEvents, setLocalEvents] = useState<CalendarEvent[]>(events);
   const [filters, setFilters] = useState<CalendarFilterState>(
@@ -66,7 +92,10 @@ export function CalendarView({
         return false;
       if (filters.categoryId && !task.categories.includes(filters.categoryId))
         return false;
-      if (filters.from && (!task.dueDate || dateKey(task.dueDate) < filters.from))
+      if (
+        filters.from &&
+        (!task.dueDate || dateKey(task.dueDate) < filters.from)
+      )
         return false;
       if (filters.to && (!task.dueDate || dateKey(task.dueDate) > filters.to))
         return false;
@@ -84,50 +113,41 @@ export function CalendarView({
     });
   }, [localEvents, filters.from, filters.to]);
 
-  const handlePrev = useCallback(() => {
-    const next = new Date(currentDate);
-    if (viewMode === "month") next.setMonth(next.getMonth() - 1);
-    else if (viewMode === "week") next.setDate(next.getDate() - 7);
-    else next.setDate(next.getDate() - 1);
-    setCurrentDate(next);
-  }, [currentDate, viewMode]);
+  const move = useCallback(
+    (step: 1 | -1) => {
+      setCurrentDate((current) => {
+        if (viewMode === "month") return addMonths(current, step);
+        const next = new Date(current);
+        next.setDate(next.getDate() + step * (viewMode === "week" ? 7 : 1));
+        return next;
+      });
+    },
+    [viewMode]
+  );
 
-  const handleNext = useCallback(() => {
-    const next = new Date(currentDate);
-    if (viewMode === "month") next.setMonth(next.getMonth() + 1);
-    else if (viewMode === "week") next.setDate(next.getDate() + 7);
-    else next.setDate(next.getDate() + 1);
-    setCurrentDate(next);
-  }, [currentDate, viewMode]);
+  const gridDates = useMemo(
+    () => (viewMode === "week" ? getWeekDates(currentDate) : [currentDate]),
+    [viewMode, currentDate]
+  );
 
   const handleToday = useCallback(() => {
     setCurrentDate(new Date());
   }, []);
 
   function openSlotDialog(date: Date, startTime: string) {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, "0");
-    const d = String(date.getDate()).padStart(2, "0");
-    const h = parseInt(startTime.split(":")[0] ?? "0", 10);
-    const endH = String(Math.min(h + 1, 23)).padStart(2, "0");
-    const endM = startTime.split(":")[1] ?? "00";
-
-    setDialogInitialDate(`${y}-${m}-${d}`);
+    const hour = parseInt(startTime, 10);
+    setDialogInitialDate(localDateKey(date));
     setDialogInitialStartTime(startTime);
-    setDialogInitialEndTime(`${endH}:${endM}`);
-    setDialogInitialDayOfWeek(undefined);
+    setDialogInitialEndTime(
+      hour === 23 ? "23:59" : `${String(hour + 1).padStart(2, "0")}:00`
+    );
     setDialogEditingEvent(null);
     setDialogOpen(true);
   }
 
-  function openDayDialog(date: Date) {
-    const dow = date.getDay();
-    setDialogInitialDate(undefined);
-    setDialogInitialStartTime("09:00");
-    setDialogInitialEndTime("10:00");
-    setDialogInitialDayOfWeek(dow);
-    setDialogEditingEvent(null);
-    setDialogOpen(true);
+  function openDay(date: Date) {
+    setCurrentDate(date);
+    setViewMode("day");
   }
 
   function handleEventClick(evt: CalendarEvent) {
@@ -156,10 +176,11 @@ export function CalendarView({
       <CalendarHeader
         currentDate={currentDate}
         viewMode={viewMode}
-        onPrev={handlePrev}
-        onNext={handleNext}
+        onPrev={() => move(-1)}
+        onNext={() => move(1)}
         onToday={handleToday}
         onViewChange={setViewMode}
+        onAddEvent={() => openSlotDialog(currentDate, "09:00")}
       />
 
       <CalendarFilters
@@ -171,49 +192,41 @@ export function CalendarView({
       />
 
       <div className="flex-1 min-h-0 overflow-hidden">
-        {viewMode === "month" && (
+        {viewMode === "month" ? (
           <MonthView
             currentDate={currentDate}
             tasks={filteredTasks}
-            scheduleBlocks={scheduleBlocks}
             events={filteredEvents}
-            onDayClick={(d) => openDayDialog(d)}
+            onDayClick={openDay}
+            onCellClick={(date) => openSlotDialog(date, "09:00")}
             onEventClick={handleEventClick}
           />
-        )}
-        {viewMode === "week" && (
-          <WeekView
-            currentDate={currentDate}
+        ) : (
+          <TimeGridView
+            key={viewMode}
+            dates={gridDates}
             tasks={filteredTasks}
             scheduleBlocks={scheduleBlocks}
             events={filteredEvents}
-            onSlotClick={(d, t) => openSlotDialog(d, t)}
-            onEventClick={handleEventClick}
-          />
-        )}
-        {viewMode === "day" && (
-          <DayView
-            currentDate={currentDate}
-            tasks={filteredTasks}
-            scheduleBlocks={scheduleBlocks}
-            events={filteredEvents}
-            onSlotClick={(d, t) => openSlotDialog(d, t)}
+            onDayClick={openDay}
+            onSlotClick={openSlotDialog}
             onEventClick={handleEventClick}
           />
         )}
       </div>
 
-      <EventDialog
-        open={dialogOpen}
-        onClose={() => setDialogOpen(false)}
-        onSaved={handleEventSaved}
-        onDeleted={handleEventDeleted}
-        initialDate={dialogInitialDate}
-        initialStartTime={dialogInitialStartTime}
-        initialEndTime={dialogInitialEndTime}
-        initialDayOfWeek={dialogInitialDayOfWeek}
-        editingEvent={dialogEditingEvent}
-      />
+      {dialogOpen && (
+        <EventDialog
+          open
+          onClose={() => setDialogOpen(false)}
+          onSaved={handleEventSaved}
+          onDeleted={handleEventDeleted}
+          initialDate={dialogInitialDate}
+          initialStartTime={dialogInitialStartTime}
+          initialEndTime={dialogInitialEndTime}
+          editingEvent={dialogEditingEvent}
+        />
+      )}
     </div>
   );
 }

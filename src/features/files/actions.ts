@@ -36,8 +36,7 @@ export async function confirmTaskPdfUpload(
       .set({ pdfUrl: blobUrl, pdfName: fileName, updatedAt: new Date() })
       .where(eq(tasks.id, taskId));
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath(`/dashboard/tasks/${taskId}`);
+    revalidatePath("/dashboard", "layout");
 
     return { success: true, data: undefined };
   } catch (error) {
@@ -73,7 +72,7 @@ export async function confirmScheduleBlockPdfUpload(
       .set({ pdfUrl: blobUrl, pdfName: fileName })
       .where(eq(scheduleBlocks.id, blockId));
 
-    revalidatePath("/dashboard/calendar");
+    revalidatePath("/dashboard", "layout");
 
     return { success: true, data: undefined };
   } catch (error) {
@@ -105,8 +104,7 @@ export async function deleteTaskPdf(taskId: string): Promise<ActionResult> {
       .set({ pdfUrl: null, pdfName: null, updatedAt: new Date() })
       .where(eq(tasks.id, taskId));
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath(`/dashboard/tasks/${taskId}`);
+    revalidatePath("/dashboard", "layout");
 
     return { success: true, data: undefined };
   } catch (error) {
@@ -140,7 +138,7 @@ export async function deleteScheduleBlockPdf(
       .set({ pdfUrl: null, pdfName: null })
       .where(eq(scheduleBlocks.id, blockId));
 
-    revalidatePath("/dashboard/calendar");
+    revalidatePath("/dashboard", "layout");
 
     return { success: true, data: undefined };
   } catch (error) {

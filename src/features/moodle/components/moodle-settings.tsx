@@ -1,5 +1,7 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
+import { timeAgo } from "@/lib/dates";
 import { useState, useEffect } from "react";
 import {
   Loader2,
@@ -25,24 +27,30 @@ import {
   syncMoodlePlatform,
 } from "../actions";
 
-const PLATFORM_KEYS: MoodlePlatform[] = ["ecampus", "campusvirtual", "virtualutp"];
+const PLATFORM_KEYS: MoodlePlatform[] = [
+  "ecampus",
+  "campusvirtual",
+  "virtualutp",
+];
 
 export function MoodleSettings() {
   const [credentials, setCredentials] = useState<MoodleCredentials[]>([]);
   const [loading, setLoading] = useState(true);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [selectedPlatforms, setSelectedPlatforms] = useState<MoodlePlatform[]>([]);
+  const [selectedPlatforms, setSelectedPlatforms] = useState<MoodlePlatform[]>(
+    []
+  );
   const [saving, setSaving] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [syncResult, setSyncResult] = useState<MoodleSyncResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    getUserMoodleCredentials().then((creds) => {
-      setCredentials(creds);
-      setLoading(false);
-    });
+    getUserMoodleCredentials()
+      .then(setCredentials)
+      .catch(() => setError("No se pudieron cargar tus cuentas"))
+      .finally(() => setLoading(false));
   }, []);
 
   function togglePlatform(platform: MoodlePlatform) {
@@ -54,27 +62,29 @@ export function MoodleSettings() {
   }
 
   async function handleSave() {
-    if (!username.trim() || !password.trim() || selectedPlatforms.length === 0) return;
+    if (!username.trim() || !password.trim() || selectedPlatforms.length === 0)
+      return;
     setSaving(true);
     setError(null);
 
     try {
-      const newCreds: MoodleCredentials[] = [];
       for (const platform of selectedPlatforms) {
-        const result = await saveMoodleCredentials(platform, username.trim(), password);
+        const result = await saveMoodleCredentials(
+          platform,
+          username.trim(),
+          password
+        );
         if (result.success) {
-          newCreds.push(result.data);
+          // Una a una: si la siguiente falla, esta ya queda a la vista.
+          setCredentials((prev) => [
+            ...prev.filter((c) => c.id !== result.data.id),
+            result.data,
+          ]);
         } else {
           setError(result.error);
           return;
         }
       }
-
-      setCredentials((prev) => {
-        const ids = new Set(newCreds.map((c) => c.id));
-        const kept = prev.filter((c) => !ids.has(c.id));
-        return [...kept, ...newCreds];
-      });
 
       setUsername("");
       setPassword("");
@@ -97,9 +107,7 @@ export function MoodleSettings() {
         setSyncResult(result.data);
         setCredentials((prev) =>
           prev.map((c) =>
-            c.id === credId
-              ? { ...c, lastSyncAt: new Date().toISOString() }
-              : c
+            c.id === credId ? { ...c, lastSyncAt: new Date().toISOString() } : c
           )
         );
       } else {
@@ -113,27 +121,17 @@ export function MoodleSettings() {
   }
 
   async function handleDelete(credId: string) {
-    const result = await deleteMoodleCredentials(credId);
+    if (!window.confirm("¿Desvincular esta cuenta de Moodle?")) return;
+    const result = await attempt(deleteMoodleCredentials(credId));
     if (result.success) {
       setCredentials((prev) => prev.filter((c) => c.id !== credId));
+    } else {
+      setError(result.error);
     }
   }
 
   function getLinkedPlatforms(): MoodlePlatform[] {
     return credentials.map((c) => c.platform);
-  }
-
-  function formatLastSync(dateStr: string | null): string {
-    if (!dateStr) return "Nunca";
-    const date = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMin = Math.floor(diffMs / 60000);
-    if (diffMin < 1) return "Ahora mismo";
-    if (diffMin < 60) return `Hace ${diffMin} min`;
-    const diffH = Math.floor(diffMin / 60);
-    if (diffH < 24) return `Hace ${diffH}h`;
-    return date.toLocaleDateString("es-PA", { day: "numeric", month: "short" });
   }
 
   if (loading) {
@@ -164,7 +162,8 @@ export function MoodleSettings() {
                     {platform.label}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {cred.username} · Última sync: {formatLastSync(cred.lastSyncAt)}
+                    {cred.username} · Última sincronización:{" "}
+                    {cred.lastSyncAt ? timeAgo(cred.lastSyncAt) : "nunca"}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -174,6 +173,7 @@ export function MoodleSettings() {
                     onClick={() => handleSync(cred.id)}
                     disabled={isSyncing}
                     title="Sincronizar"
+                    aria-label={`Sincronizar ${platform.label}`}
                   >
                     {isSyncing ? (
                       <Loader2 className="size-3.5 animate-spin" />
@@ -186,6 +186,7 @@ export function MoodleSettings() {
                     size="icon-sm"
                     onClick={() => handleDelete(cred.id)}
                     title="Desvincular"
+                    aria-label={`Desvincular ${platform.label}`}
                     className="text-destructive hover:text-destructive"
                   >
                     <Unlink className="size-3.5" />
@@ -205,7 +206,8 @@ export function MoodleSettings() {
               Sincronizado: {MOODLE_PLATFORMS[syncResult.platform].label}
             </p>
             <p className="text-muted-foreground">
-              {syncResult.courses} cursos, {syncResult.assignments} tareas encontradas
+              {syncResult.courses} cursos, {syncResult.assignments} tareas
+              encontradas
               {syncResult.errors.length > 0 &&
                 ` · ${syncResult.errors.length} errores`}
             </p>
@@ -221,9 +223,11 @@ export function MoodleSettings() {
       )}
 
       <div className="border-t border-border/40 pt-4">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
-          {credentials.length > 0 ? "Agregar otra plataforma" : "Vincular cuenta UTP"}
-        </h4>
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
+          {credentials.length > 0
+            ? "Agregar otra plataforma"
+            : "Vincular cuenta UTP"}
+        </h2>
 
         <div className="flex flex-col gap-3">
           <div className="grid gap-3 sm:grid-cols-2">

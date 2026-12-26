@@ -1,13 +1,21 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Trash2, UserPlus, Users } from "lucide-react";
+import { Loader2, LogOut, Trash2, UserPlus, Users, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Sheet,
   SheetTrigger,
@@ -16,184 +24,302 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet";
-import type { Project } from "@/types";
-import { cn } from "@/lib/utils";
+import { toast } from "@/components/ui/toast";
+import type { ActionResult } from "@/lib/errors";
+import type {
+  ManageResult,
+  Project,
+  ProjectMemberRole,
+  ProjectRole,
+} from "@/types";
 import {
+  getProjectInvitations,
   getProjectMembers,
   type ProjectMemberProfile,
 } from "../queries";
-import { inviteMember, updateMemberRole, removeMember } from "../actions";
+import {
+  cancelInvitation,
+  inviteMember,
+  leaveProject,
+  removeMember,
+  updateMemberRole,
+} from "../actions";
+import { ROLE_LABELS } from "../role-labels";
 
-const ROLE_LABELS: Record<ProjectMemberProfile["role"], string> = {
-  owner: "Propietario",
-  viewer: "Solo lectura",
-  editor: "Editor",
-};
+const MEMBER_ROLES: ProjectMemberRole[] = ["co_owner", "member", "viewer"];
+
+type Invitation = Awaited<ReturnType<typeof getProjectInvitations>>[number];
+
+function RoleSelect({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: ProjectMemberRole;
+  onChange: (role: ProjectMemberRole) => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  return (
+    <Select
+      items={ROLE_LABELS}
+      value={value}
+      onValueChange={(next) => next && onChange(next as ProjectMemberRole)}
+    >
+      <SelectTrigger size="sm" aria-label={label} disabled={disabled}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent alignItemWithTrigger={false}>
+        {MEMBER_ROLES.map((role) => (
+          <SelectItem key={role} value={role}>
+            {ROLE_LABELS[role]}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function RoleBadge({ role }: { role: ProjectRole }) {
+  return (
+    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+      {ROLE_LABELS[role]}
+    </span>
+  );
+}
+
+function Person({
+  displayName,
+  email,
+}: {
+  displayName: string;
+  email: string;
+}) {
+  return (
+    <>
+      <Avatar className="size-7">
+        <AvatarFallback className="text-[10px]">
+          {(displayName || email).slice(0, 2).toUpperCase()}
+        </AvatarFallback>
+      </Avatar>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium">{displayName || email}</p>
+        <p className="truncate text-xs text-muted-foreground">{email}</p>
+      </div>
+    </>
+  );
+}
 
 type ShareProjectDialogProps = {
   project: Project;
-  isOwner: boolean;
+  role: ProjectRole;
+  currentUserId: string;
 };
 
-export function ShareProjectDialog({ project, isOwner }: ShareProjectDialogProps) {
+export function ShareProjectDialog({
+  project,
+  role,
+  currentUserId,
+}: ShareProjectDialogProps) {
   const router = useRouter();
+  const isOwner = role === "owner";
+  const canManage = isOwner || role === "co_owner";
+
   const [open, setOpen] = useState(false);
   const [members, setMembers] = useState<ProjectMemberProfile[]>([]);
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<"viewer" | "editor">("viewer");
-  const [pendingInvite, setPendingInvite] = useState(false);
-  const [rolePending, setRolePending] = useState<string | null>(null);
-  const [removePending, setRemovePending] = useState<string | null>(null);
+  const [inviteRole, setInviteRole] = useState<ProjectMemberRole>("member");
+  const [newOwnerId, setNewOwnerId] = useState("");
 
-  useEffect(() => {
-    if (!open) return;
-    getProjectMembers(project.id)
-      .then(setMembers)
+  const successors = members.filter(
+    (m) => m.userId !== currentUserId && m.role !== "viewer"
+  );
+
+  function load() {
+    return Promise.all([
+      getProjectMembers(project.id),
+      canManage ? getProjectInvitations(project.id) : [],
+    ])
+      .then(([nextMembers, nextInvitations]) => {
+        setMembers(nextMembers);
+        setInvitations(nextInvitations);
+      })
       .catch(() => setError("No se pudieron cargar los miembros"))
       .finally(() => setLoading(false));
-  }, [open, project.id]);
-
-  function refresh() {
-    getProjectMembers(project.id).then(setMembers).catch(() => undefined);
-    router.refresh();
   }
 
-  function handleInvite() {
-    if (!email.trim()) return;
+  useEffect(() => {
+    if (open) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, project.id]);
+
+  function handleOpenChange(next: boolean) {
+    if (next) {
+      setLoading(true);
+      setError(null);
+    }
+    setOpen(next);
+  }
+
+  function run<T>(
+    action: () => Promise<ActionResult<T>>,
+    onSuccess: (data: T) => void
+  ) {
     setError(null);
-    setPendingInvite(true);
     startTransition(async () => {
-      const result = await inviteMember({
-        projectId: project.id,
-        email: email.trim(),
-        role,
-      });
-      setPendingInvite(false);
+      const result = await attempt(action());
       if (!result.success) {
         setError(result.errors?.email?.[0] ?? result.error);
         return;
       }
-      setEmail("");
-      refresh();
+      onSuccess(result.data);
     });
   }
 
-  function handleRoleChange(memberUserId: string, newRole: "viewer" | "editor") {
-    setRolePending(memberUserId);
-    setError(null);
-    updateMemberRole({
-      projectId: project.id,
-      memberUserId,
-      role: newRole,
-    }).then((result) => {
-      setRolePending(null);
-      if (!result.success) {
-        setError(result.error);
-        return;
+  function manage(
+    action: () => Promise<ActionResult<ManageResult>>,
+    doneMessage: string,
+    after?: () => void
+  ) {
+    run(action, ({ status }) => {
+      toast.add({
+        title:
+          status === "pending" ? "Solicitud enviada al owner" : doneMessage,
+        type: "success",
+      });
+      after?.();
+      void load();
+      router.refresh();
+    });
+  }
+
+  function handleInvite() {
+    if (!email.trim() || isPending) return;
+    manage(
+      () =>
+        inviteMember({
+          projectId: project.id,
+          email: email.trim(),
+          role: inviteRole,
+        }),
+      "Invitación enviada",
+      () => setEmail("")
+    );
+  }
+
+  function handleRemove(memberUserId: string, name: string) {
+    if (!window.confirm(`¿Quitar a ${name} del proyecto?`)) return;
+    manage(() => removeMember(project.id, memberUserId), "Miembro quitado");
+  }
+
+  function handleCancelInvitation(userId: string) {
+    run(
+      () => cancelInvitation(project.id, userId),
+      () => {
+        toast.add({ title: "Invitación cancelada", type: "success" });
+        void load();
       }
-      refresh();
-    });
+    );
   }
 
-  function handleRemove(memberUserId: string) {
-    if (!window.confirm("¿Eliminar a este miembro del proyecto?")) return;
-    setRemovePending(memberUserId);
-    startTransition(async () => {
-      await removeMember(project.id, memberUserId);
-      setRemovePending(null);
-      refresh();
-    });
+  function handleLeave() {
+    if (!window.confirm(`¿Salir del proyecto "${project.name}"?`)) return;
+    run(
+      () => leaveProject(project.id, isOwner ? newOwnerId : undefined),
+      () => {
+        toast.add({ title: "Saliste del proyecto", type: "success" });
+        setOpen(false);
+        router.push("/dashboard/projects");
+        router.refresh();
+      }
+    );
   }
 
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
+    <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetTrigger
         render={
           <Button
             variant="ghost"
             size="icon"
             className="size-7"
-            title="Compartir proyecto"
-            aria-label={`Compartir proyecto ${project.name}`}
+            title="Miembros del proyecto"
+            aria-label={`Miembros del proyecto ${project.name}`}
           >
             <Users className="size-3.5" />
           </Button>
         }
       />
-      <SheetContent>
+      <SheetContent className="overflow-y-auto data-[side=right]:w-full">
         <SheetHeader>
-          <SheetTitle>Compartir proyecto</SheetTitle>
+          <SheetTitle>Miembros del proyecto</SheetTitle>
           <SheetDescription>
-            Invita a usuarios registrados para colaborar en {project.name}.
+            Personas con acceso a {project.name}.
           </SheetDescription>
         </SheetHeader>
 
         <div className="flex flex-col gap-4 p-4">
-          {error && <p className="text-xs text-destructive">{error}</p>}
+          {error && (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          )}
 
-          <div className="flex flex-col gap-2">
-            <Label
-              htmlFor={`invite-email-${project.id}`}
-            >
-              Email del usuario
-            </Label>
-            <div className="flex items-center gap-2">
-              <div className="flex-1">
-                <Input
-                  id={`invite-email-${project.id}`}
-                  type="email"
-                  autoComplete="off"
-                  placeholder="usuario@ejemplo.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleInvite();
-                    }
-                  }}
+          {role === "co_owner" && (
+            <p className="text-xs text-muted-foreground">
+              Tus cambios necesitan la aprobación del owner
+            </p>
+          )}
+
+          {canManage && (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={`invite-email-${project.id}`}>
+                Email del usuario
+              </Label>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    id={`invite-email-${project.id}`}
+                    type="email"
+                    autoComplete="off"
+                    placeholder="usuario@ejemplo.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleInvite();
+                      }
+                    }}
+                  />
+                </div>
+                <RoleSelect
+                  value={inviteRole}
+                  onChange={setInviteRole}
+                  label="Rol de acceso"
                 />
               </div>
-              <div
-                className="flex items-center rounded-full border border-border/60 p-1"
-                role="group"
-                aria-label="Rol de acceso"
+              <Button
+                type="button"
+                size="sm"
+                disabled={isPending || !email.trim()}
+                onClick={handleInvite}
               >
-                {(["viewer", "editor"] as const).map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setRole(r)}
-                    className={cn(
-                      "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                      role === r
-                        ? "bg-primary text-primary-foreground"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                    )}
-                  >
-                    {ROLE_LABELS[r]}
-                  </button>
-                ))}
-              </div>
+                {isPending ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <UserPlus data-icon="inline-start" />
+                )}
+                Invitar
+              </Button>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              disabled={isPending || pendingInvite || !email.trim()}
-              onClick={handleInvite}
-            >
-              {(isPending || pendingInvite) ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <UserPlus data-icon="inline-start" />
-              )}
-              Invitar
-            </Button>
-          </div>
+          )}
 
           <div className="flex flex-col gap-0.5 border-t pt-4">
             {loading ? (
@@ -206,85 +332,126 @@ export function ShareProjectDialog({ project, isOwner }: ShareProjectDialogProps
               </p>
             ) : (
               members.map((member) => {
-                const isOwnerRow = member.role === "owner";
+                const name = member.displayName || member.email;
                 return (
                   <div
                     key={member.userId}
                     className="flex items-center gap-2 rounded-lg px-1 py-1.5"
                   >
-                    <Avatar className="size-7">
-                      <AvatarFallback className="text-[10px]">
-                        {(member.displayName || member.email).slice(0, 2).toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
-                        {member.displayName || member.email}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {member.email}
-                      </p>
-                    </div>
-
-                    {isOwnerRow ? (
-                      <span
-                        className={cn(
-                          "rounded-full px-2 py-0.5 text-xs font-medium",
-                          "bg-muted text-muted-foreground"
-                        )}
-                      >
-                        Propietario
-                      </span>
-                    ) : isOwner ? (
-                      <div className="flex items-center gap-1">
-                        <div
-                          className="flex items-center rounded-full border border-border/60 p-0.5"
-                          role="group"
-                          aria-label={`Rol de ${member.displayName || member.email}`}
-                        >
-                          {(["viewer", "editor"] as const).map((r) => (
-                            <button
-                              key={r}
-                              type="button"
-                              disabled={rolePending === member.userId || removePending === member.userId}
-                              onClick={() => handleRoleChange(member.userId, r)}
-                              className={cn(
-                                "cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                                member.role === r
-                                  ? "bg-primary text-primary-foreground"
-                                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                              )}
-                            >
-                              {ROLE_LABELS[r]}
-                            </button>
-                          ))}
-                        </div>
+                    <Person {...member} />
+                    {canManage &&
+                    member.role !== "owner" &&
+                    member.userId !== currentUserId ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <RoleSelect
+                          value={member.role}
+                          disabled={isPending}
+                          label={`Rol de ${name}`}
+                          onChange={(next) => {
+                            if (next === member.role) return;
+                            manage(
+                              () =>
+                                updateMemberRole({
+                                  projectId: project.id,
+                                  memberUserId: member.userId,
+                                  role: next,
+                                }),
+                              "Rol actualizado"
+                            );
+                          }}
+                        />
                         <Button
                           variant="ghost"
                           size="icon"
                           className="size-7"
-                          disabled={rolePending === member.userId || removePending === member.userId}
-                          onClick={() => handleRemove(member.userId)}
+                          disabled={isPending}
+                          onClick={() => handleRemove(member.userId, name)}
                           title="Quitar del proyecto"
-                          aria-label={`Quitar a ${member.displayName || member.email}`}
+                          aria-label={`Quitar a ${name}`}
                         >
-                          {removePending === member.userId ? (
-                            <Loader2 className="size-3.5 animate-spin" />
-                          ) : (
-                            <Trash2 className="size-3.5" />
-                          )}
+                          <Trash2 className="size-3.5" />
                         </Button>
                       </div>
                     ) : (
-                      <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                        {ROLE_LABELS[member.role]}
-                      </span>
+                      <RoleBadge role={member.role} />
                     )}
                   </div>
                 );
               })
             )}
           </div>
+
+          {canManage && invitations.length > 0 && (
+            <div className="flex flex-col gap-0.5 border-t pt-4">
+              <h3 className="text-xs font-semibold">Invitaciones pendientes</h3>
+              {invitations.map((invitation) => (
+                <div
+                  key={invitation.userId}
+                  className="flex items-center gap-2 px-1 py-1.5"
+                >
+                  <Person {...invitation} />
+                  <RoleBadge role={invitation.role} />
+                  {isOwner && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7"
+                      disabled={isPending}
+                      onClick={() => handleCancelInvitation(invitation.userId)}
+                      title="Cancelar invitación"
+                      aria-label={`Cancelar invitación a ${invitation.displayName || invitation.email}`}
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!loading && members.length > 0 && (
+            <div className="flex flex-col gap-2 border-t pt-4">
+              {isOwner && successors.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Para salir, primero invita a alguien que pueda quedar como
+                  owner (no un lector) o elimina el proyecto.
+                </p>
+              ) : (
+                <>
+                  {isOwner && (
+                    <>
+                      <Label htmlFor={`new-owner-${project.id}`}>
+                        Nuevo owner
+                      </Label>
+                      <select
+                        id={`new-owner-${project.id}`}
+                        value={newOwnerId}
+                        onChange={(e) => setNewOwnerId(e.target.value)}
+                        className="h-10 w-full rounded-xl border border-border/60 bg-popover px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
+                      >
+                        <option value="">Elige un miembro</option>
+                        {successors.map((m) => (
+                          <option key={m.userId} value={m.userId}>
+                            {m.displayName || m.email}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isPending || (isOwner && !newOwnerId)}
+                    onClick={handleLeave}
+                  >
+                    <LogOut data-icon="inline-start" />
+                    Salir del proyecto
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </SheetContent>
     </Sheet>

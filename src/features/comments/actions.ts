@@ -2,7 +2,6 @@
 
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 
 import { db } from "@/db";
 import { taskComments, tasks, users } from "@/db/schema";
@@ -12,32 +11,12 @@ import { requireTaskAccess } from "@/lib/access";
 import { sendPushNotification } from "@/lib/push";
 import { getAssignableUsers } from "@/features/tasks/queries";
 import { createNotification } from "@/features/notifications/service";
-import {
-  type ActionResult,
-  AppError,
-  ForbiddenError,
-  NotFoundError,
-} from "@/lib/errors";
+import { toActionError, validationResult } from "@/lib/action-errors";
+import { type ActionResult, ForbiddenError, NotFoundError } from "@/lib/errors";
 import {
   createCommentSchema,
   type CreateCommentInput,
 } from "@/lib/validations";
-
-function toActionError(error: unknown): ActionResult<never> {
-  if (error instanceof AppError) {
-    return { success: false, error: error.message };
-  }
-  console.error(error);
-  return { success: false, error: "Ocurrió un error inesperado" };
-}
-
-function validationResult(error: z.ZodError): ActionResult<never> {
-  return {
-    success: false,
-    error: "Error de validación",
-    errors: z.flattenError(error).fieldErrors as Record<string, string[]>,
-  };
-}
 
 export async function createComment(
   data: CreateCommentInput
@@ -72,8 +51,7 @@ export async function createComment(
       .where(eq(users.id, session.uid))
       .limit(1);
 
-    revalidatePath(`/dashboard/tasks/${parsed.data.taskId}`);
-    revalidatePath("/dashboard/tasks");
+    revalidatePath("/dashboard", "layout");
 
     try {
       const authorName = author[0]?.displayName || session.displayName;
@@ -160,7 +138,7 @@ export async function deleteComment(commentId: string): Promise<ActionResult> {
 
     await db.delete(taskComments).where(eq(taskComments.id, commentId));
 
-    revalidatePath(`/dashboard/tasks/${comment.taskId}`);
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: undefined };
   } catch (error) {
     return toActionError(error);

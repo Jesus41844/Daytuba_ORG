@@ -3,7 +3,7 @@
 import { CalendarRange, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { DateField } from "@/components/ui/date-field";
 import {
   Select,
   SelectContent,
@@ -32,7 +32,7 @@ export const EMPTY_CALENDAR_FILTERS: CalendarFilterState = {
 };
 
 const STATUS_ITEMS = [
-  { value: "", label: "Todos" },
+  { value: "", label: "Estado: todos" },
   { value: "pending", label: "Pendientes" },
   { value: "in_progress", label: "En progreso" },
   { value: "review", label: "En revisión" },
@@ -41,7 +41,7 @@ const STATUS_ITEMS = [
 ];
 
 const PRIORITY_ITEMS = [
-  { value: "", label: "Todas" },
+  { value: "", label: "Prioridad: todas" },
   { value: "urgent", label: "Urgente" },
   { value: "high", label: "Alta" },
   { value: "medium", label: "Media" },
@@ -75,11 +75,11 @@ export function CalendarFilters({
   }
 
   const projectItems = [
-    { value: "", label: "Todos" },
+    { value: "", label: "Proyecto: todos" },
     ...projects.map((p) => ({ value: p.id, label: p.name })),
   ];
   const categoryItems = [
-    { value: "", label: "Todas" },
+    { value: "", label: "Categoría: todas" },
     ...categories.map((c) => ({ value: c.id, label: c.name })),
   ];
 
@@ -89,27 +89,25 @@ export function CalendarFilters({
     <div className="flex flex-wrap items-end gap-2 px-1 pb-2">
       <div className="flex items-end gap-1.5">
         <div className="flex flex-col gap-1">
-          <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
             Desde
-          </label>
-          <Input
-            type="date"
-            aria-label="Fecha desde"
+          </span>
+          <DateField
+            label="Fecha desde"
             value={filters.from}
-            onChange={(e) => update("from", e.target.value)}
-            className="h-8 w-[135px] text-xs"
+            onChange={(value) => update("from", value)}
+            className="h-8 w-40 rounded-full text-sm"
           />
         </div>
         <div className="flex flex-col gap-1">
-          <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
             Hasta
-          </label>
-          <Input
-            type="date"
-            aria-label="Fecha hasta"
+          </span>
+          <DateField
+            label="Fecha hasta"
             value={filters.to}
-            onChange={(e) => update("to", e.target.value)}
-            className="h-8 w-[135px] text-xs"
+            onChange={(value) => update("to", value)}
+            className="h-8 w-40 rounded-full text-sm"
           />
         </div>
       </div>

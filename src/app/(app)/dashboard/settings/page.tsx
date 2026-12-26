@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { Lock, Palette, UserRound, BookOpen, BellRing } from "lucide-react";
+import { Lock, Palette, UserRound, BookOpen, BellRing, Plug } from "lucide-react";
 
 import { getSession } from "@/lib/auth/session";
+import { ThemeSelector } from "@/components/layout/theme-toggle";
 import { PageHeader } from "@/components/layout/page-header";
 import {
   Card,
@@ -11,6 +12,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { ApiKeysSettings } from "@/features/api-keys/components/api-keys-settings";
+import { getApiKeys } from "@/features/api-keys/queries";
 import { ProfileForm } from "@/features/auth/components/profile-form";
 import { PasswordForm } from "@/features/auth/components/password-form";
 import { MoodleSettings } from "@/features/moodle/components/moodle-settings";
@@ -25,7 +28,10 @@ export default async function SettingsPage() {
   const session = await getSession();
   if (!session) redirect("/login");
 
-  const reminderPreferences = await getReminderPreferences();
+  const [reminderPreferences, apiKeys] = await Promise.all([
+    getReminderPreferences(),
+    getApiKeys(),
+  ]);
 
   return (
     <div className="flex flex-col gap-4 sm:gap-6">
@@ -103,18 +109,31 @@ export default async function SettingsPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
+            <Plug className="size-5 text-muted-foreground" />
+          </div>
+          <CardTitle className="text-base">Conectar con Claude o Codex</CardTitle>
+          <CardDescription>
+            Crea una clave para que un asistente consulte o gestione tus tareas.
+            Al cambiar la contraseña se revocan todas.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ApiKeysSettings keys={apiKeys} />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
             <Palette className="size-5 text-muted-foreground" />
           </div>
           <CardTitle className="text-base">Apariencia</CardTitle>
           <CardDescription>
-            Configura el tema visual de la aplicación.
+            Elige el tema en este dispositivo.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <p className="text-sm text-muted-foreground">
-            Usa el botón de tema en la barra lateral para cambiar entre modo
-            claro, oscuro o sistema.
-          </p>
+          <ThemeSelector />
         </CardContent>
       </Card>
     </div>

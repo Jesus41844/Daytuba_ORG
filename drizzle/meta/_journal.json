@@ -57,6 +57,20 @@
       "when": 1798170283368,
       "tag": "0007_acceso",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798172875889,
+      "tag": "0008_roles_e_invitaciones",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798249774530,
+      "tag": "0009_claves_api",
+      "breakpoints": true
     }
   ]
 }

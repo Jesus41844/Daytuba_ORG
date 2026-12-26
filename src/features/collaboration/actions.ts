@@ -1,21 +1,27 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { db } from "@/db";
-import { projectMembers, projects, users } from "@/db/schema";
-import { requireSession } from "@/lib/auth/session";
 import {
-  requireProjectOwner,
-} from "@/lib/access";
-import { sendPushNotification } from "@/lib/push";
-import { createNotification } from "@/features/notifications/service";
+  projectApprovals,
+  projectInvitations,
+  projectMembers,
+  projects,
+  users,
+} from "@/db/schema";
+import { requireSession } from "@/lib/auth/session";
+import { getProjectRole, requireProjectManager } from "@/lib/access";
+import { hitRateLimit } from "@/lib/rate-limit";
+import { toActionError } from "@/lib/action-errors";
 import {
   type ActionResult,
   AppError,
   ConflictError,
+  ForbiddenError,
+  NotFoundError,
 } from "@/lib/errors";
 import {
   inviteMemberSchema,
@@ -23,178 +29,307 @@ import {
   type InviteMemberInput,
   type UpdateMemberRoleInput,
 } from "@/lib/validations";
-import type { ProjectMemberProfile } from "./queries";
+import type { ManageResult } from "@/types";
+import {
+  applyOperation,
+  dropApprovalsOf,
+  lockProject,
+  manageProject,
+  notify,
+  releaseFromProject,
+  type Notice,
+  type Operation,
+} from "./service";
 
-function toActionError(error: unknown): ActionResult<never> {
-  if (error instanceof AppError) {
-    return { success: false, error: error.message };
+const idSchema = z.string().min(1);
+
+async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
+  try {
+    const data = await fn();
+    revalidatePath("/dashboard", "layout");
+    return { success: true, data };
+  } catch (error) {
+    return toActionError(error);
   }
-  console.error(error);
-  return { success: false, error: "Ocurrió un error inesperado" };
-}
-
-function validationResult(error: z.ZodError): ActionResult<never> {
-  return {
-    success: false,
-    error: "Error de validación",
-    errors: z.flattenError(error).fieldErrors as Record<string, string[]>,
-  };
 }
 
 export async function inviteMember(
   data: InviteMemberInput
-): Promise<ActionResult<ProjectMemberProfile>> {
-  try {
-    const session = await requireSession();
+): Promise<ActionResult<ManageResult>> {
+  return run(async () => {
+    const { projectId, email, role } = inviteMemberSchema.parse(data);
+    // Antes de buscar el correo, para no revelar cuentas a quien no gestiona.
+    const { session } = await requireProjectManager(projectId);
+    if (await hitRateLimit(`invite:${session.uid}`, 30, 60 * 60 * 1000)) {
+      throw new AppError(
+        "RATE_LIMITED",
+        "Enviaste muchas invitaciones. Espera una hora e inténtalo de nuevo",
+        429
+      );
+    }
 
-    const parsed = inviteMemberSchema.safeParse(data);
-    if (!parsed.success) return validationResult(parsed.error);
-
-    await requireProjectOwner(parsed.data.projectId);
-
-    const userRows = await db
-      .select({ id: users.id, email: users.email, displayName: users.displayName })
+    const [target] = await db
+      .select({ id: users.id })
       .from(users)
-      .where(eq(users.email, parsed.data.email))
+      .where(eq(users.email, email))
       .limit(1);
-
-    const target = userRows[0];
-    if (!target) throw new AppError("NOT_FOUND", "No existe un usuario con ese email", 404);
-
+    if (!target) {
+      throw new AppError("NOT_FOUND", "No existe un usuario con ese email", 404);
+    }
     if (target.id === session.uid) {
-      return {
-        success: false,
-        error: "No puedes agregarte a ti mismo: ya eres el propietario",
-      };
+      throw new ConflictError("No puedes invitarte a ti mismo");
     }
 
-    const alreadyMember = await db
-      .select({ userId: projectMembers.userId })
-      .from(projectMembers)
-      .where(
-        and(
-          eq(projectMembers.projectId, parsed.data.projectId),
-          eq(projectMembers.userId, target.id)
-        )
-      )
-      .limit(1);
-
-    if (alreadyMember[0]) {
-      throw new ConflictError("El usuario ya es miembro de este proyecto");
-    }
-
-    await db.insert(projectMembers).values({
-      projectId: parsed.data.projectId,
-      userId: target.id,
-      role: parsed.data.role,
-      invitedBy: session.uid,
+    return manageProject(projectId, {
+      action: "invite",
+      targetUserId: target.id,
+      role,
     });
+  });
+}
 
-    const joinedAt = await db
-      .select({ createdAt: projectMembers.createdAt })
-      .from(projectMembers)
-      .where(
-        and(
-          eq(projectMembers.projectId, parsed.data.projectId),
-          eq(projectMembers.userId, target.id)
-        )
-      )
-      .limit(1);
-
-    const actorName = session.displayName || session.email;
-    const roleLabel = parsed.data.role === "editor" ? "editor" : "lector";
-
-    try {
-      const projectRow = await db
-        .select({ name: projects.name })
-        .from(projects)
-        .where(eq(projects.id, parsed.data.projectId))
-        .limit(1);
-      const projectName = projectRow[0]?.name ?? "nuevo proyecto";
-
-      await sendPushNotification(target.id, {
-        title: `${actorName} te invitó a un proyecto`,
-        body: `Ahora tienes acceso a "${projectName}" como ${roleLabel}`,
-        url: `/dashboard/projects/${parsed.data.projectId}`,
-      });
-
-      await createNotification({
-        userId: target.id,
-        type: "invite",
-        title: `${actorName} te invitó a un proyecto`,
-        body: `Ahora tienes acceso a "${projectName}" como ${roleLabel}`,
-        url: `/dashboard/projects/${parsed.data.projectId}`,
-        actorId: session.uid,
-        actorName,
-      });
-    } catch {
-      // push must never break the invite flow
+export async function cancelInvitation(
+  projectId: string,
+  userId: string
+): Promise<ActionResult> {
+  return run(async () => {
+    idSchema.parse(projectId);
+    idSchema.parse(userId);
+    const { isOwner } = await requireProjectManager(projectId);
+    if (!isOwner) {
+      throw new ForbiddenError("Solo el owner puede cancelar invitaciones");
     }
 
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/tasks");
-    revalidatePath(`/dashboard/projects/${parsed.data.projectId}`);
-
-    return {
-      success: true,
-      data: {
-        userId: target.id,
-        email: target.email,
-        displayName: target.displayName,
-        role: parsed.data.role,
-        joinedAt: joinedAt[0]?.createdAt ?? new Date(),
-      },
-    };
-  } catch (error) {
-    return toActionError(error);
-  }
+    const removed = await db
+      .delete(projectInvitations)
+      .where(
+        and(
+          eq(projectInvitations.projectId, projectId),
+          eq(projectInvitations.userId, userId)
+        )
+      )
+      .returning();
+    if (!removed[0]) throw new NotFoundError("La invitación");
+  });
 }
 
 export async function updateMemberRole(
   data: UpdateMemberRoleInput
-): Promise<ActionResult> {
-  try {
-    const parsed = updateMemberRoleSchema.safeParse(data);
-    if (!parsed.success) return validationResult(parsed.error);
-
-    await requireProjectOwner(parsed.data.projectId);
-
-    await db
-      .update(projectMembers)
-      .set({ role: parsed.data.role, updatedAt: new Date() })
-      .where(
-        and(
-          eq(projectMembers.projectId, parsed.data.projectId),
-          eq(projectMembers.userId, parsed.data.memberUserId)
-        )
-      );
-
-    revalidatePath("/dashboard/projects");
-    return { success: true, data: undefined };
-  } catch (error) {
-    return toActionError(error);
-  }
+): Promise<ActionResult<ManageResult>> {
+  return run(async () => {
+    const { projectId, memberUserId, role } = updateMemberRoleSchema.parse(data);
+    return manageProject(projectId, {
+      action: "member_role",
+      targetUserId: memberUserId,
+      role,
+    });
+  });
 }
 
 export async function removeMember(
   projectId: string,
   memberUserId: string
+): Promise<ActionResult<ManageResult>> {
+  return run(async () =>
+    manageProject(idSchema.parse(projectId), {
+      action: "member_remove",
+      targetUserId: idSchema.parse(memberUserId),
+    })
+  );
+}
+
+export async function respondInvitation(
+  projectId: string,
+  accept: boolean
 ): Promise<ActionResult> {
-  try {
-    await requireProjectOwner(projectId);
+  return run(async () => {
+    idSchema.parse(projectId);
+    z.boolean().parse(accept);
+    const session = await requireSession();
 
-    await db
-      .delete(projectMembers)
-      .where(
-        and(
-          eq(projectMembers.projectId, projectId),
-          eq(projectMembers.userId, memberUserId)
+    const notice = await db.transaction(async (tx): Promise<Notice | null> => {
+      const project = await lockProject(tx, projectId);
+      const [invitation] = await tx
+        .delete(projectInvitations)
+        .where(
+          and(
+            eq(projectInvitations.projectId, projectId),
+            eq(projectInvitations.userId, session.uid)
+          )
         )
-      );
+        .returning();
+      if (!invitation) throw new NotFoundError("La invitación");
 
-    revalidatePath("/dashboard/projects");
-    return { success: true, data: undefined };
-  } catch (error) {
-    return toActionError(error);
-  }
+      if (accept) {
+        await tx
+          .insert(projectMembers)
+          .values({
+            projectId,
+            userId: session.uid,
+            role: invitation.role,
+            invitedBy: invitation.invitedBy,
+          })
+          .onConflictDoNothing();
+      }
+
+      if (!invitation.invitedBy) return null;
+      return {
+        userId: invitation.invitedBy,
+        type: "info",
+        title: accept ? "Aceptaron tu invitación" : "Rechazaron tu invitación",
+        body: `${session.displayName || session.email} en "${project.name}"`,
+        url: `/dashboard/projects/${projectId}`,
+      };
+    });
+
+    await notify(session, notice);
+  });
+}
+
+export async function resolveApproval(
+  approvalId: string,
+  approve: boolean
+): Promise<ActionResult> {
+  return run(async () => {
+    idSchema.parse(approvalId);
+    z.boolean().parse(approve);
+    const session = await requireSession();
+
+    const [pending] = await db
+      .select({ projectId: projectApprovals.projectId })
+      .from(projectApprovals)
+      .where(eq(projectApprovals.id, approvalId))
+      .limit(1);
+    if (!pending) throw new NotFoundError("La solicitud");
+
+    const notices = await db.transaction(async (tx) => {
+      const project = await lockProject(tx, pending.projectId);
+      if (project.userId !== session.uid) {
+        throw new ForbiddenError(
+          "Solo el owner puede resolver solicitudes"
+        );
+      }
+      const [request] = await tx
+        .delete(projectApprovals)
+        .where(eq(projectApprovals.id, approvalId))
+        .returning();
+      if (!request) throw new NotFoundError("La solicitud");
+
+      const result: Notice = {
+        userId: request.requestedBy,
+        type: "approval",
+        title: approve ? "Aprobaron tu solicitud" : "Rechazaron tu solicitud",
+        body: `"${project.name}"`,
+      };
+      if (!approve) return [result];
+
+      const role = await getProjectRole(project.id, request.requestedBy, tx);
+      if (role !== "co_owner") {
+        throw new ConflictError(
+          "Quien la pidió ya no es co-owner: recházala"
+        );
+      }
+      const op = {
+        action: request.action,
+        targetUserId: request.targetUserId,
+        role: request.role,
+        name: request.name ?? undefined,
+        color: request.color ?? undefined,
+      } as Operation;
+      const affected = await applyOperation(
+        tx,
+        project,
+        op,
+        request.requestedBy
+      );
+      return [result, affected];
+    });
+
+    for (const notice of notices) await notify(session, notice);
+  });
+}
+
+export async function leaveProject(
+  projectId: string,
+  newOwnerId?: string
+): Promise<ActionResult> {
+  return run(async () => {
+    idSchema.parse(projectId);
+    idSchema.optional().parse(newOwnerId);
+    const session = await requireSession();
+
+    const notice = await db.transaction(async (tx): Promise<Notice | null> => {
+      const project = await lockProject(tx, projectId);
+
+      if (project.userId !== session.uid) {
+        const left = await tx
+          .delete(projectMembers)
+          .where(
+            and(
+              eq(projectMembers.projectId, projectId),
+              eq(projectMembers.userId, session.uid)
+            )
+          )
+          .returning();
+        if (!left[0]) throw new NotFoundError("El proyecto");
+        await releaseFromProject(tx, projectId, session.uid, project.userId);
+        return null;
+      }
+
+      const successor = newOwnerId
+        ? await tx
+            .delete(projectMembers)
+            .where(
+              and(
+                eq(projectMembers.projectId, projectId),
+                eq(projectMembers.userId, newOwnerId),
+                ne(projectMembers.role, "viewer")
+              )
+            )
+            .returning()
+        : [];
+
+      if (!newOwnerId || !successor[0]) {
+        const candidates = await tx
+          .select({ userId: projectMembers.userId })
+          .from(projectMembers)
+          .where(
+            and(
+              eq(projectMembers.projectId, projectId),
+              ne(projectMembers.role, "viewer")
+            )
+          )
+          .limit(1);
+        throw new ConflictError(
+          candidates[0]
+            ? "Nombra como nuevo owner a un miembro del proyecto que no sea lector"
+            : "No hay a quién dejar el proyecto: invita a alguien o elimina el proyecto"
+        );
+      }
+
+      // El vínculo con Moodle era de la cuenta anterior.
+      await tx
+        .update(projects)
+        .set({
+          userId: newOwnerId,
+          moodleCourseId: null,
+          moodlePlatform: null,
+          moodleUrl: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(projects.id, projectId));
+      await dropApprovalsOf(tx, projectId, newOwnerId);
+      await releaseFromProject(tx, projectId, session.uid, newOwnerId);
+
+      return {
+        userId: newOwnerId,
+        type: "info",
+        title: "Ahora eres owner de un proyecto",
+        body: `"${project.name}"`,
+        url: `/dashboard/projects/${projectId}`,
+      };
+    });
+
+    await notify(session, notice);
+  });
 }

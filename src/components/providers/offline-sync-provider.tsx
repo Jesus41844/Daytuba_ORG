@@ -38,7 +38,11 @@ export function OfflineSyncProvider() {
           type: "error",
         });
       }
-      if (outcome.applied.length > 0) {
+      if (
+        outcome.applied.length +
+        outcome.conflicts.length +
+        outcome.failed.length
+      ) {
         router.refresh();
       }
     }

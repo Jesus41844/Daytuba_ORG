@@ -1,29 +1,21 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { CalendarIcon, Inbox } from "lucide-react";
-import { formatDate } from "@/lib/dates";
+import { NavLink } from "@/components/layout/nav-link";
+import { Inbox } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import type { Task } from "@/types";
+import type { TaskSummary } from "@/types";
+import { DueDate } from "@/features/tasks/components/due-date";
+import { ShowMoreButton, useVisibleCount } from "@/features/tasks/components/show-more";
+import { PRIORITY_LABELS, PRIORITY_STYLES } from "@/features/tasks/lib/task-labels";
 
 type InboxListProps = {
-  tasks: Task[];
-};
-
-const PRIORITY_STYLES: Record<string, string> = {
-  urgent:
-    "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-400 ring-1 ring-red-200/50 dark:ring-red-500/20",
-  high:
-    "bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-400 ring-1 ring-orange-200/50 dark:ring-orange-500/20",
-  medium:
-    "bg-yellow-50 text-yellow-700 dark:bg-yellow-500/15 dark:text-yellow-400 ring-1 ring-yellow-200/50 dark:ring-yellow-500/20",
-  low: "bg-muted text-muted-foreground ring-1 ring-border/50",
+  tasks: TaskSummary[];
 };
 
 export function InboxList({ tasks }: InboxListProps) {
-  const router = useRouter();
+  const [limit, showMore] = useVisibleCount(30);
 
   if (tasks.length === 0) {
     return (
@@ -40,50 +32,43 @@ export function InboxList({ tasks }: InboxListProps) {
   }
 
   return (
-    <Card>
-      <CardContent className="flex flex-col p-0">
-        {tasks.map((task, index) => {
-          const isOverdue =
-            Boolean(task.dueDate) &&
-            new Date(task.dueDate!) < new Date();
-
-          return (
-            <button
-              key={task.id}
-              type="button"
-              onClick={() => router.push(`/dashboard/tasks/${task.id}`)}
-              className={cn(
-                "flex items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted/50",
-                index > 0 && "border-t border-border/30"
-              )}
-            >
-              <Badge
-                variant="outline"
-                className={PRIORITY_STYLES[task.priority] ?? PRIORITY_STYLES.low}
+    <>
+      <Card>
+        <CardContent className="flex flex-col p-0">
+          {tasks.slice(0, limit).map((task, index) => {
+            return (
+              <NavLink
+                key={task.id}
+                href={`/dashboard/tasks/${task.id}`}
+                className={cn(
+                  "flex items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted/50",
+                  index > 0 && "border-t border-border/30"
+                )}
               >
-                {task.priority}
-              </Badge>
-
-              <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                {task.title}
-              </span>
-
-              {task.dueDate && (
-                <span
-                  suppressHydrationWarning
-                  className={cn(
-                    "flex shrink-0 items-center gap-1 text-xs text-muted-foreground",
-                    isOverdue && "font-medium text-destructive"
-                  )}
+                <Badge
+                  variant="outline"
+                  className={PRIORITY_STYLES[task.priority]}
                 >
-                  <CalendarIcon className="size-3" />
-                  {formatDate(task.dueDate)}
+                  {PRIORITY_LABELS[task.priority]}
+                </Badge>
+
+                <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                  {task.title}
                 </span>
-              )}
-            </button>
-          );
-        })}
-      </CardContent>
-    </Card>
+
+                {task.dueDate && (
+                  <DueDate value={task.dueDate} status={task.status} />
+                )}
+              </NavLink>
+            );
+          })}
+        </CardContent>
+      </Card>
+      <ShowMoreButton
+        shown={Math.min(limit, tasks.length)}
+        total={tasks.length}
+        onClick={showMore}
+      />
+    </>
   );
 }

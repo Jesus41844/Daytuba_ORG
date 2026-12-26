@@ -1,10 +1,18 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Building2, Check, ChevronsUpDown, Settings2, UserRound } from "lucide-react";
+import {
+  Building2,
+  Check,
+  ChevronsUpDown,
+  Settings2,
+  UserRound,
+} from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { toast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -76,7 +84,11 @@ export function WorkspaceSwitcher({
 
   function selectWorkspace(wsId: string | null) {
     startTransition(async () => {
-      await setActiveWorkspace(wsId);
+      const result = await attempt(setActiveWorkspace(wsId));
+      if (!result.success) {
+        toast.add({ type: "error", title: result.error });
+        return;
+      }
       router.refresh();
     });
   }
@@ -93,7 +105,7 @@ export function WorkspaceSwitcher({
             variant="ghost"
             size="sm"
             className={cn(
-              "w-full justify-start gap-2 rounded-xl px-2 py-1.5",
+              "justify-start gap-2 rounded-xl px-2 py-1.5",
               className
             )}
             aria-label="Cambiar espacio de trabajo"
@@ -116,7 +128,7 @@ export function WorkspaceSwitcher({
         <DropdownMenuGroup className="flex flex-col gap-0.5 p-1">
           <DropdownMenuLabel>Espacios de trabajo</DropdownMenuLabel>
           <DropdownMenuItem
-            onSelect={() => selectWorkspace(null)}
+            onClick={() => selectWorkspace(null)}
             disabled={isPending}
             className="flex items-center justify-between gap-2"
           >
@@ -133,7 +145,7 @@ export function WorkspaceSwitcher({
             return (
               <DropdownMenuItem
                 key={ws.id}
-                onSelect={() => selectWorkspace(ws.id)}
+                onClick={() => selectWorkspace(ws.id)}
                 disabled={isPending}
                 className="flex items-center justify-between gap-2"
               >
@@ -148,7 +160,7 @@ export function WorkspaceSwitcher({
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          onSelect={navigateToManageWorkspaces}
+          onClick={navigateToManageWorkspaces}
           className="gap-2"
         >
           <Settings2 className="size-4" />

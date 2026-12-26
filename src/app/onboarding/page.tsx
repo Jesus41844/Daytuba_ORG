@@ -33,12 +33,12 @@ export default function OnboardingPage() {
           <CardHeader>
             <CardTitle>¡Empecemos!</CardTitle>
             <CardDescription>
-              Accede a tu dashboard para crear tus primeras tareas, proyectos y categorías.
+              Entra para crear tus primeras tareas, proyectos y categorías.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             <Button onClick={() => router.push("/dashboard")}>
-              Ir al Dashboard
+              Ir al inicio
             </Button>
             <p className="text-center text-xs text-muted-foreground">
               Crea categorías como &ldquo;FISC&rdquo;, &ldquo;Personal&rdquo; o &ldquo;Organización LIGA&rdquo; para etiquetar tus tareas.

@@ -8,6 +8,7 @@ import { getProjectsByWorkspace } from "@/features/projects/queries";
 import { getUserCategories } from "@/features/categories/queries";
 import { getUserSchedule } from "@/features/schedule/actions";
 import { getUserEvents } from "@/features/events/actions";
+import { toTaskSummary } from "@/features/tasks/lib/task-summary";
 import { CalendarView } from "@/features/tasks/components/calendar-view";
 
 export const metadata: Metadata = {
@@ -30,9 +31,10 @@ export default async function CalendarPage() {
     ]);
 
   return (
-    <div className="flex flex-col h-full min-h-0">
+    <div className="flex h-[calc(100svh-5.5rem)] min-h-[36rem] flex-col lg:h-[calc(100svh-3rem)]">
+      <h1 className="sr-only">Calendario</h1>
       <CalendarView
-        tasks={tasks}
+        tasks={tasks.map(toTaskSummary)}
         projects={projects}
         categories={categories}
         scheduleBlocks={scheduleBlocks}

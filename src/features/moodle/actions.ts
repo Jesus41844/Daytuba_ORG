@@ -27,9 +27,6 @@ function mapCredential(
     userId: row.userId,
     platform: row.platform,
     username: row.username,
-    encryptedPassword: row.encryptedPassword,
-    iv: row.iv,
-    tag: row.tag,
     lastSyncAt: row.lastSyncAt ? row.lastSyncAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
   };
@@ -158,11 +155,7 @@ export async function syncMoodlePlatform(
 
     const result = await syncMoodleCredentialRow(credRow);
 
-    revalidatePath("/dashboard/tasks");
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/calendar");
-    revalidatePath("/dashboard/inbox");
-    revalidatePath("/dashboard");
+    revalidatePath("/dashboard", "layout");
 
     return { success: true, data: result };
   } catch (error) {
@@ -199,9 +192,7 @@ export async function unlinkMoodleProject(
       })
       .where(eq(projects.id, projectId));
 
-    revalidatePath("/dashboard/projects");
-    revalidatePath("/dashboard/tasks");
-    revalidatePath("/dashboard/inbox");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: undefined };
   } catch (error) {
     if (error instanceof AppError) {
@@ -209,27 +200,5 @@ export async function unlinkMoodleProject(
     }
     console.error("Error unlinking Moodle project:", error);
     return { success: false, error: "Error al desvincular proyecto" };
-  }
-}
-
-export async function syncAllMoodle(): Promise<ActionResult<MoodleSyncResult[]>> {
-  try {
-    const credentials = await getUserMoodleCredentials();
-    if (credentials.length === 0) {
-      return { success: true, data: [] };
-    }
-
-    const results: MoodleSyncResult[] = [];
-    for (const cred of credentials) {
-      const result = await syncMoodlePlatform(cred.id);
-      if (result.success) {
-        results.push(result.data);
-      }
-    }
-
-    return { success: true, data: results };
-  } catch (error) {
-    console.error("Error syncing all Moodle:", error);
-    return { success: false, error: "Error al sincronizar plataformas" };
   }
 }

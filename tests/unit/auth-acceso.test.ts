@@ -104,4 +104,23 @@ describe("getSession", () => {
     m.select.mockReturnValue(query(new Error("db caída")));
     await expect(getSession()).rejects.toThrow("db caída");
   });
+
+  it("usar la app alarga la sesión, como mucho una vez por hora", async () => {
+    const HOUR = 60 * 60 * 1000;
+    const user = { uid: "u1", email: "a@utp.ac.pa", displayName: "Ana", photoUrl: null };
+    const row = (hours: number) =>
+      query([{ ...user, expiresAt: new Date(Date.now() + hours * HOUR) }]);
+    const set = vi.fn<(values: { expiresAt: Date }) => unknown>(() => query([]));
+    m.cookie.mockReturnValue({ value: "t" });
+    m.update.mockReturnValue({ set });
+
+    m.select.mockReturnValue(row(7 * 24 - 0.5));
+    expect(await getSession()).toEqual(user);
+    expect(m.update).not.toHaveBeenCalled();
+
+    m.select.mockReturnValue(row(24));
+    expect(await getSession()).toEqual(user);
+    const days = (set.mock.calls[0]![0].expiresAt.getTime() - Date.now()) / (24 * HOUR);
+    expect(days).toBeCloseTo(7, 2);
+  });
 });

@@ -1,5 +1,6 @@
 export type {
   Task,
+  TaskSummary,
   TaskStatus,
   TaskPriority,
   TaskRecurrence,
@@ -7,6 +8,9 @@ export type {
   MoodlePlatform,
   Project,
   ProjectMemberRole,
+  ProjectRole,
+  ApprovalAction,
+  ManageResult,
   WorkspaceRole,
   Workspace,
   WorkspaceMember,

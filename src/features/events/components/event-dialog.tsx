@@ -1,17 +1,17 @@
 "use client";
 
+import { attempt } from "@/lib/attempt";
 import { useState } from "react";
-import { createPortal } from "react-dom";
 import { Loader2, X } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { DateField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { toast } from "@/components/ui/toast";
 import { EVENT_COLORS, type CalendarEvent } from "../types";
-import {
-  createEvent,
-  updateEvent,
-  deleteEvent,
-} from "../actions";
+import { createEvent, updateEvent, deleteEvent } from "../actions";
+import { parseDateKey } from "@/features/tasks/lib/calendar-utils";
 import { DAY_NAMES } from "@/features/schedule/types";
 
 type EventDialogProps = {
@@ -22,7 +22,6 @@ type EventDialogProps = {
   initialDate?: string;
   initialStartTime?: string;
   initialEndTime?: string;
-  initialDayOfWeek?: number;
   editingEvent?: CalendarEvent | null;
 };
 
@@ -31,9 +30,8 @@ function getInitialValues(props: {
   initialDate?: string;
   initialStartTime?: string;
   initialEndTime?: string;
-  initialDayOfWeek?: number;
 }) {
-  const { editingEvent, initialDate, initialStartTime, initialEndTime, initialDayOfWeek } = props;
+  const { editingEvent, initialDate, initialStartTime, initialEndTime } = props;
   if (editingEvent) {
     return {
       title: editingEvent.title,
@@ -48,15 +46,17 @@ function getInitialValues(props: {
   return {
     title: "",
     date: initialDate ?? "",
-    dayOfWeek: initialDayOfWeek ?? new Date().getDay(),
-    isRecurring: initialDayOfWeek !== undefined && initialDate === undefined,
+    dayOfWeek: initialDate
+      ? parseDateKey(initialDate).getDay()
+      : new Date().getDay(),
+    isRecurring: false,
     startTime: initialStartTime ?? "09:00",
     endTime: initialEndTime ?? "10:00",
     color: EVENT_COLORS[0],
   };
 }
 
-export function EventDialogInner({
+function EventDialogInner({
   onClose,
   onSaved,
   onDeleted,
@@ -90,13 +90,15 @@ export function EventDialogInner({
         dayOfWeek: isRecurring ? dayOfWeek : null,
       };
 
-      if (isEditing && editingEvent) {
-        const result = await updateEvent(editingEvent.id, payload);
-        if (result.success) onSaved(result.data);
-      } else {
-        const result = await createEvent(payload);
-        if (result.success) onSaved(result.data);
+      const result = editingEvent
+        ? await attempt(updateEvent(editingEvent.id, payload))
+        : await attempt(createEvent(payload));
+      // Si falla, el diálogo sigue abierto para no perder lo escrito.
+      if (!result.success) {
+        toast.add({ title: result.error, type: "error" });
+        return;
       }
+      onSaved(result.data);
       onClose();
     } finally {
       setSaving(false);
@@ -105,10 +107,15 @@ export function EventDialogInner({
 
   async function handleDelete() {
     if (!editingEvent) return;
+    if (!window.confirm("¿Eliminar este evento?")) return;
     setDeleting(true);
     try {
-      const result = await deleteEvent(editingEvent.id);
-      if (result.success && onDeleted) onDeleted(editingEvent.id);
+      const result = await attempt(deleteEvent(editingEvent.id));
+      if (!result.success) {
+        toast.add({ title: result.error, type: "error" });
+        return;
+      }
+      onDeleted?.(editingEvent.id);
       onClose();
     } finally {
       setDeleting(false);
@@ -116,27 +123,37 @@ export function EventDialogInner({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-md rounded-2xl bg-background border border-border/50 shadow-xl p-6 mx-4">
+    <Dialog
+      open
+      onOpenChange={(open) => !open && !saving && !deleting && onClose()}
+    >
+      <DialogContent className="block max-w-md p-6">
         <div className="flex items-center justify-between mb-5">
-          <h2 className="text-lg font-semibold">
+          <DialogTitle className="text-lg font-semibold">
             {isEditing ? "Editar evento" : "Nuevo evento"}
-          </h2>
+          </DialogTitle>
           <button
             onClick={onClose}
+            aria-label="Cerrar"
             className="rounded-lg p-1 text-muted-foreground hover:text-foreground transition-colors"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex flex-col gap-4">
+        <form
+          id="event-form"
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            handleSave();
+          }}
+        >
           <div className="flex flex-col gap-2">
-            <Label htmlFor="evt-title">Titulo</Label>
+            <Label htmlFor="evt-title">Título</Label>
             <Input
               id="evt-title"
-              placeholder="ej: Reunion de proyecto"
+              placeholder="ej: Reunión de proyecto"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               autoFocus
@@ -157,12 +174,13 @@ export function EventDialogInner({
 
           {isRecurring ? (
             <div className="flex flex-col gap-2">
-              <Label>Dia de la semana</Label>
+              <Label>Día de la semana</Label>
               <div className="flex flex-wrap gap-1.5">
                 {DAY_NAMES.map((name, i) => (
                   <button
                     key={i}
                     type="button"
+                    aria-pressed={dayOfWeek === i}
                     onClick={() => setDayOfWeek(i)}
                     className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
                       dayOfWeek === i
@@ -178,11 +196,12 @@ export function EventDialogInner({
           ) : (
             <div className="flex flex-col gap-2">
               <Label htmlFor="evt-date">Fecha</Label>
-              <Input
+              <DateField
                 id="evt-date"
-                type="date"
+                label="Fecha"
+                required
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={setDate}
               />
             </div>
           )}
@@ -216,6 +235,7 @@ export function EventDialogInner({
                   key={c}
                   type="button"
                   aria-label={`Color ${c}`}
+                  aria-pressed={color === c}
                   className={`h-6 w-6 rounded-full border-2 transition-transform ${
                     color === c
                       ? "scale-110 border-foreground"
@@ -227,7 +247,7 @@ export function EventDialogInner({
               ))}
             </div>
           </div>
-        </div>
+        </form>
 
         <div className="flex items-center justify-between mt-6 pt-4 border-t border-border/50">
           {isEditing ? (
@@ -238,16 +258,30 @@ export function EventDialogInner({
               disabled={deleting || saving}
               className="text-destructive hover:text-destructive"
             >
-              {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Eliminar"}
+              {deleting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                "Eliminar"
+              )}
             </Button>
           ) : (
             <div />
           )}
           <div className="flex gap-2">
-            <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onClose}
+              disabled={saving}
+            >
               Cancelar
             </Button>
-            <Button size="sm" onClick={handleSave} disabled={saving || !title.trim()}>
+            <Button
+              size="sm"
+              type="submit"
+              form="event-form"
+              disabled={saving || !title.trim()}
+            >
               {saving ? (
                 <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
               ) : null}
@@ -255,19 +289,13 @@ export function EventDialogInner({
             </Button>
           </div>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-let dialogKey = 0;
-
+/** Se monta al abrir, así cada apertura parte de sus valores iniciales. */
 export function EventDialog(props: EventDialogProps) {
   if (!props.open) return null;
-
-  const key = ++dialogKey;
-  return createPortal(
-    <EventDialogInner key={key} {...props} />,
-    document.body
-  );
+  return <EventDialogInner {...props} />;
 }

@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PushProvider } from "@/components/providers/push-provider";
 import { forgetDevice } from "@/lib/push-client";
 
+// La cola sin conexión importa las acciones, que piden base de datos.
+vi.mock("@/features/tasks/actions", () => ({ updateTaskStatus: vi.fn() }));
+
 const requestPermission = vi.fn();
 const fetchMock = vi.fn(async () => ({ ok: true }));
 

@@ -4,12 +4,13 @@ import { Inbox } from "lucide-react";
 
 import { getSession } from "@/lib/auth/session";
 import { getInbox } from "@/features/inbox/queries";
+import { toTaskSummary } from "@/features/tasks/lib/task-summary";
 import { InboxList } from "@/features/inbox/components/inbox-list";
 import { EmptyState } from "@/components/layout/empty-state";
 import { PageHeader } from "@/components/layout/page-header";
 
 export const metadata: Metadata = {
-  title: "Bandeja de Entrada | Daytuba Tasks",
+  title: "Bandeja de entrada | Daytuba Tasks",
 };
 
 export default async function InboxPage() {
@@ -21,8 +22,8 @@ export default async function InboxPage() {
   return (
     <div className="flex flex-col gap-4 sm:gap-6">
       <PageHeader
-        title="Bandeja de Entrada"
-        description="Todas tus tareas pendientes ordenadas por prioridad y fecha."
+        title="Bandeja de entrada"
+        description="Todas tus tareas pendientes ordenadas por fecha y prioridad."
       />
       {tasks.length === 0 ? (
         <EmptyState
@@ -31,7 +32,7 @@ export default async function InboxPage() {
           description="Las tareas pendientes y prioritarias aparecerán aquí."
         />
       ) : (
-        <InboxList tasks={tasks} />
+        <InboxList tasks={tasks.map(toTaskSummary)} />
       )}
     </div>
   );

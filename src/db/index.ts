@@ -1,5 +1,5 @@
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
 
 import * as schema from "./schema";
 
@@ -9,30 +9,28 @@ if (!connectionString) {
   throw new Error("DATABASE_URL no está configurada");
 }
 
-const globalForDb = globalThis as unknown as {
-  client?: postgres.Sql;
-  db?: ReturnType<typeof drizzle<typeof schema>>;
-};
-
-function createClient() {
-  return postgres(connectionString!, {
-    max: 4,
-    prepare: false,
-    idle_timeout: 20,
-    connect_timeout: 10,
-  });
-}
-
-export function getDb() {
-  if (!globalForDb.client) {
-    globalForDb.client = createClient();
-    globalForDb.db = drizzle(globalForDb.client, { schema });
+function createPool() {
+  const url = new URL(connectionString!);
+  // Sin esto, pg trata sslmode=require como verify-full y rechaza el
+  // certificado propio de Supabase.
+  if (url.searchParams.has("sslmode")) {
+    url.searchParams.set("uselibpqcompat", "true");
   }
-  return { client: globalForDb.client, db: globalForDb.db! };
+
+  const pool = new Pool({
+    connectionString: url.toString(),
+    max: 6,
+    idleTimeoutMillis: 20_000,
+    connectionTimeoutMillis: 10_000,
+  });
+  // Sin este oyente, una conexión inactiva que se corta tumba el proceso.
+  pool.on("error", (error) => console.error("Conexión a la base perdida", error));
+  return pool;
 }
 
-export const db = getDb().db;
+const globalForDb = globalThis as unknown as { pool?: Pool };
 
-export const client = getDb().client;
+// pg resuelve cada consulta en un viaje de red; postgres.js necesitaba dos.
+export const db = drizzle((globalForDb.pool ??= createPool()), { schema });
 
 export { schema };

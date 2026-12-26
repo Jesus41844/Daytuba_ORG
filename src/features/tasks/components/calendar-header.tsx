@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +13,7 @@ type CalendarHeaderProps = {
   onNext: () => void;
   onToday: () => void;
   onViewChange: (mode: ViewMode) => void;
+  onAddEvent: () => void;
 };
 
 const VIEW_LABELS: Record<ViewMode, string> = {
@@ -56,6 +57,7 @@ export function CalendarHeader({
   onNext,
   onToday,
   onViewChange,
+  onAddEvent,
 }: CalendarHeaderProps) {
   return (
     <div className="flex items-center gap-2 px-1 py-2 flex-wrap">
@@ -64,16 +66,16 @@ export function CalendarHeader({
           Hoy
         </Button>
         <div className="flex items-center">
-          <Button variant="ghost" size="icon" onClick={onPrev} className="h-8 w-8">
+          <Button variant="ghost" size="icon" aria-label="Anterior" onClick={onPrev} className="h-8 w-8">
             <ChevronLeft className="h-4 w-4" />
           </Button>
-          <Button variant="ghost" size="icon" onClick={onNext} className="h-8 w-8">
+          <Button variant="ghost" size="icon" aria-label="Siguiente" onClick={onNext} className="h-8 w-8">
             <ChevronRight className="h-4 w-4" />
           </Button>
         </div>
       </div>
 
-      <h2 className="text-lg font-semibold capitalize mr-auto truncate">
+      <h2 className="text-lg font-semibold first-letter:uppercase mr-auto truncate">
         {formatTitle(currentDate, viewMode)}
       </h2>
 
@@ -81,9 +83,10 @@ export function CalendarHeader({
         {(["day", "week", "month"] as const).map((mode) => (
           <button
             key={mode}
+            aria-pressed={viewMode === mode}
             onClick={() => onViewChange(mode)}
             className={cn(
-              "px-3 py-1 text-xs font-medium rounded-md transition-colors",
+              "px-3 py-1.5 text-xs font-medium rounded-md transition-colors",
               viewMode === mode
                 ? "bg-background text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
@@ -93,6 +96,11 @@ export function CalendarHeader({
           </button>
         ))}
       </div>
+
+      <Button size="sm" onClick={onAddEvent}>
+        <Plus data-icon="inline-start" />
+        Evento
+      </Button>
     </div>
   );
 }

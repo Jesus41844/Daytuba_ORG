@@ -7,6 +7,10 @@ import { db } from "@/db";
 import { calendarEvents } from "@/db/schema";
 import { requireSession } from "@/lib/auth/session";
 import type { ActionResult } from "@/lib/errors";
+import {
+  calendarEventSchema,
+  type CalendarEventInput,
+} from "@/lib/validations";
 import type { CalendarEvent } from "./types";
 
 function mapEvent(row: typeof calendarEvents.$inferSelect): CalendarEvent {
@@ -35,25 +39,24 @@ export async function getUserEvents(): Promise<CalendarEvent[]> {
 }
 
 export async function createEvent(
-  data: Omit<CalendarEvent, "id" | "userId" | "createdAt">
+  input: CalendarEventInput
 ): Promise<ActionResult<CalendarEvent>> {
   try {
     const session = await requireSession();
+    const parsed = calendarEventSchema.safeParse(input);
+    if (!parsed.success) {
+      return { success: false, error: parsed.error.issues[0]!.message };
+    }
 
     const inserted = await db
       .insert(calendarEvents)
       .values({
         userId: session.uid,
-        title: data.title,
-        startTime: data.startTime ?? "09:00",
-        endTime: data.endTime ?? "10:00",
-        color: data.color ?? "#0b57d0",
-        date: data.date ?? null,
-        dayOfWeek: data.dayOfWeek ?? null,
+        ...parsed.data,
       })
       .returning();
 
-    revalidatePath("/dashboard/calendar");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapEvent(inserted[0]!) };
   } catch (error) {
     console.error("Error creating event:", error);
@@ -63,10 +66,14 @@ export async function createEvent(
 
 export async function updateEvent(
   id: string,
-  data: Partial<Pick<CalendarEvent, "title" | "date" | "dayOfWeek" | "startTime" | "endTime" | "color">>
+  input: CalendarEventInput
 ): Promise<ActionResult<CalendarEvent>> {
   try {
     const session = await requireSession();
+    const parsed = calendarEventSchema.safeParse(input);
+    if (!parsed.success) {
+      return { success: false, error: parsed.error.issues[0]!.message };
+    }
 
     const rows = await db
       .select()
@@ -80,20 +87,11 @@ export async function updateEvent(
 
     const updated = await db
       .update(calendarEvents)
-      .set({
-        ...(data.title !== undefined && { title: data.title }),
-        ...(data.date !== undefined && { date: data.date ?? null }),
-        ...(data.dayOfWeek !== undefined && {
-          dayOfWeek: data.dayOfWeek ?? null,
-        }),
-        ...(data.startTime !== undefined && { startTime: data.startTime }),
-        ...(data.endTime !== undefined && { endTime: data.endTime }),
-        ...(data.color !== undefined && { color: data.color }),
-      })
+      .set(parsed.data)
       .where(eq(calendarEvents.id, id))
       .returning();
 
-    revalidatePath("/dashboard/calendar");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: mapEvent(updated[0]!) };
   } catch (error) {
     console.error("Error updating event:", error);
@@ -116,7 +114,7 @@ export async function deleteEvent(id: string): Promise<ActionResult> {
       return { success: false, error: "No autorizado" };
 
     await db.delete(calendarEvents).where(eq(calendarEvents.id, id));
-    revalidatePath("/dashboard/calendar");
+    revalidatePath("/dashboard", "layout");
     return { success: true, data: undefined };
   } catch (error) {
     console.error("Error deleting event:", error);

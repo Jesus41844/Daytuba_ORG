@@ -16,11 +16,11 @@ function config() {
   configured = true;
 }
 
-export function isPushConfigured(): boolean {
+function isPushConfigured(): boolean {
   return Boolean(
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY &&
-      process.env.VAPID_PUBLIC_KEY &&
-      process.env.VAPID_PRIVATE_KEY
+    process.env.VAPID_PUBLIC_KEY &&
+    process.env.VAPID_PRIVATE_KEY
   );
 }
 
@@ -48,26 +48,28 @@ export async function sendPushNotification(
     url: payload.url,
   });
 
-  for (const row of rows) {
-    try {
-      await webpush.sendNotification(
-        {
-          endpoint: row.endpoint,
-          keys: { p256dh: row.p256dh, auth: row.auth },
-        },
-        serialized
-      );
-    } catch (error) {
-      const statusCode =
-        typeof error === "object" && error !== null && "statusCode" in error
-          ? (error as { statusCode: number }).statusCode
-          : undefined;
-      if (statusCode === 404 || statusCode === 410) {
-        await db
-          .delete(pushSubscriptions)
-          .where(eq(pushSubscriptions.endpoint, row.endpoint))
-          .catch(() => undefined);
+  await Promise.all(
+    rows.map(async (row) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: row.endpoint,
+            keys: { p256dh: row.p256dh, auth: row.auth },
+          },
+          serialized
+        );
+      } catch (error) {
+        const statusCode =
+          typeof error === "object" && error !== null && "statusCode" in error
+            ? (error as { statusCode: number }).statusCode
+            : undefined;
+        if (statusCode === 404 || statusCode === 410) {
+          await db
+            .delete(pushSubscriptions)
+            .where(eq(pushSubscriptions.endpoint, row.endpoint))
+            .catch(() => undefined);
+        }
       }
-    }
-  }
+    })
+  );
 }

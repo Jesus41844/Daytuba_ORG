@@ -67,6 +67,7 @@ export function PdfUpload({
   };
 
   const handleDelete = async () => {
+    if (!window.confirm("¿Eliminar el PDF de esta tarea?")) return;
     setDeleting(true);
     setError(null);
 
@@ -111,6 +112,7 @@ export function PdfUpload({
             variant="ghost"
             size="icon"
             className="h-8 w-8"
+            aria-label="Eliminar el PDF"
             onClick={handleDelete}
             disabled={deleting}
           >
