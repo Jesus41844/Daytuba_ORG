@@ -14,5 +14,6 @@ export function toTaskSummary(task: Task): TaskSummary {
     categories: task.categories,
     source: task.source,
     updatedAt: task.updatedAt,
+    readOnly: task.readOnly,
   };
 }

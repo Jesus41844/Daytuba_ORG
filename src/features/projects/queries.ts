@@ -5,7 +5,11 @@ import { mapProject } from "@/db/mappers";
 import { projects } from "@/db/schema";
 import type { Project } from "@/types";
 import { requireSession } from "@/lib/auth/session";
-import { accessibleProject, inWorkspace } from "@/lib/access";
+import {
+  accessibleProject,
+  getReadOnlyProjectIds,
+  inWorkspace,
+} from "@/lib/access";
 
 async function selectProjects(
   userId: string,
@@ -17,7 +21,11 @@ async function selectProjects(
     .where(and(accessibleProject(userId), filter))
     .orderBy(asc(projects.sortOrder), asc(projects.createdAt));
 
-  return rows.map(mapProject);
+  const readOnly = await getReadOnlyProjectIds(userId);
+  return rows.map((row) => ({
+    ...mapProject(row),
+    readOnly: readOnly.has(row.id),
+  }));
 }
 
 export async function getUserProjects(): Promise<Project[]> {

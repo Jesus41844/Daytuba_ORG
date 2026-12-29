@@ -32,6 +32,7 @@ import { getActiveWorkspaceId } from "@/lib/active-workspace";
 import {
   canAccessTask,
   getProjectAccess,
+  getReadOnlyProjectIds,
   getTaskRow,
   visibleTask,
 } from "@/lib/access";
@@ -53,6 +54,17 @@ export type AssignableUser = {
   email: string;
   photoUrl: string | null;
 };
+
+async function mapListedTasks(
+  rows: (typeof tasks.$inferSelect)[],
+  userId: string
+): Promise<Task[]> {
+  const readOnly = await getReadOnlyProjectIds(userId);
+  return rows.map((row) => ({
+    ...mapTask(row),
+    readOnly: readOnly.has(row.projectId ?? ""),
+  }));
+}
 
 const isDone = sql`(${tasks.status} in ('completed', 'cancelled'))`;
 
@@ -98,7 +110,7 @@ export async function getUserTasks(filters: TaskFilters = {}): Promise<Task[]> {
     );
 
   const rows = await (filters.limit ? query.limit(filters.limit) : query);
-  return rows.map(mapTask);
+  return mapListedTasks(rows, session.uid);
 }
 
 export async function getTaskById(taskId: string): Promise<Task | null> {
@@ -148,7 +160,7 @@ export async function getArchivedTasks(): Promise<Task[]> {
     .where(and(visibleTask(session.uid), eq(tasks.isArchived, true)))
     .orderBy(desc(tasks.updatedAt));
 
-  return rows.map(mapTask);
+  return mapListedTasks(rows, session.uid);
 }
 
 export async function getTasksForCalendar(

@@ -74,7 +74,7 @@ export function KanbanBoard({ tasks, categories = [] }: KanbanBoardProps) {
   }
 
   function moveTask(task: TaskSummary, status: TaskStatus) {
-    if (effectiveStatus(task) === status) return;
+    if (task.readOnly || effectiveStatus(task) === status) return;
     const taskId = task.id;
 
     setError(null);

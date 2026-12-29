@@ -40,12 +40,17 @@ export function KanbanCard({
 
   return (
     <div
-      draggable
+      draggable={!task.readOnly}
       onDragStart={(e) => onDragStart(e, task)}
-      className="group flex cursor-grab flex-col gap-2 rounded-xl border bg-card p-3 shadow-sm transition-colors hover:ring-1 hover:ring-primary/20 active:cursor-grabbing"
+      className={cn(
+        "group flex flex-col gap-2 rounded-xl border bg-card p-3 shadow-sm transition-colors hover:ring-1 hover:ring-primary/20",
+        !task.readOnly && "cursor-grab active:cursor-grabbing"
+      )}
     >
       <div className="flex items-start gap-2">
-        <GripVertical className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/50" />
+        {!task.readOnly && (
+          <GripVertical className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/50" />
+        )}
         <NavLink
           href={`/dashboard/tasks/${task.id}`}
           draggable={false}
@@ -55,35 +60,37 @@ export function KanbanCard({
           {task.title}
         </NavLink>
         {/* Arrastrar no funciona en pantallas táctiles ni con teclado. */}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon"
-                className="-mt-1 -mr-1 size-7"
-                aria-label={`Mover ${task.title}`}
-              >
-                <Ellipsis className="size-4" />
-              </Button>
-            }
-          />
-          <DropdownMenuContent align="end">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Mover a</DropdownMenuLabel>
-              {(Object.keys(STATUS_LABELS) as TaskStatus[])
-                .filter((status) => status !== task.status)
-                .map((status) => (
-                  <DropdownMenuItem
-                    key={status}
-                    onClick={() => onMove(task, status)}
-                  >
-                    {STATUS_LABELS[status]}
-                  </DropdownMenuItem>
-                ))}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {!task.readOnly && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="-mt-1 -mr-1 size-7"
+                  aria-label={`Mover ${task.title}`}
+                >
+                  <Ellipsis className="size-4" />
+                </Button>
+              }
+            />
+            <DropdownMenuContent align="end">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Mover a</DropdownMenuLabel>
+                {(Object.keys(STATUS_LABELS) as TaskStatus[])
+                  .filter((status) => status !== task.status)
+                  .map((status) => (
+                    <DropdownMenuItem
+                      key={status}
+                      onClick={() => onMove(task, status)}
+                    >
+                      {STATUS_LABELS[status]}
+                    </DropdownMenuItem>
+                  ))}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 pl-5.5">

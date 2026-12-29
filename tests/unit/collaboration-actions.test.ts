@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Column, Param, StringChunk, getTableColumns, getTableName, type Table } from "drizzle-orm";
 
 const state = vi.hoisted(() => ({
@@ -166,5 +166,55 @@ describe("gestión de miembros", () => {
     ];
     expect(await resolveApproval("a1", true)).toMatchObject({ success: true });
     expect(state.writes).toContain(write);
+  });
+});
+
+describe("correo de invitación", () => {
+  const sent = vi.fn(async () => new Response("{}"));
+
+  beforeEach(() => {
+    sent.mockClear();
+    state.uid = "owner";
+    state.rows.projects![0]!.name = '<img src=x> "P"';
+    vi.stubEnv("RESEND_API_KEY", "clave-de-prueba");
+    vi.stubEnv("REMINDER_FROM_EMAIL", "avisos@example.test");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://app.example.test/");
+    vi.stubGlobal("fetch", sent);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  const body = () => JSON.parse((sent.mock.calls[0] as unknown as [string, { body: string }])[1].body);
+
+  it("llega a la persona invitada, con los nombres escapados", async () => {
+    expect((await invite()).success).toBe(true);
+    expect(body().to).toEqual(["nueva@utp.ac.pa"]);
+    expect(body().html).toContain("&lt;img src=x&gt; &quot;P&quot;");
+    expect(body().html).not.toContain("<img");
+    expect(body().html).toContain('href="http://app.example.test/dashboard/requests"');
+  });
+
+  it("también sale cuando el owner aprueba la del co_owner", async () => {
+    state.rows.project_members = [{ projectId: "p1", userId: "co", role: "co_owner" }];
+    state.rows.project_approvals = [
+      { id: "a1", projectId: "p1", requestedBy: "co", action: "invite", targetUserId: "nueva", role: "member" },
+    ];
+    expect((await resolveApproval("a1", true)).success).toBe(true);
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("si el envío falla, la invitación queda hecha", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    sent.mockRejectedValueOnce(new Error("sin red"));
+    expect(await invite()).toEqual({ success: true, data: { status: "done" } });
+    expect(state.writes).toEqual(["insert project_invitations"]);
+  });
+
+  it("sin correo configurado no intenta enviar", async () => {
+    vi.stubEnv("RESEND_API_KEY", "");
+    expect((await invite()).success).toBe(true);
+    expect(sent).not.toHaveBeenCalled();
   });
 });

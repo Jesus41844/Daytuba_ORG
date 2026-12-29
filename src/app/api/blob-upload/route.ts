@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 
 import { db } from "@/db";
 import { scheduleBlocks, tasks } from "@/db/schema";
+import { requireTaskAccess } from "@/lib/access";
 import { requireSession } from "@/lib/auth/session";
 import { PDF_MAX_SIZE_BYTES } from "@/lib/blob";
 
@@ -41,12 +42,13 @@ async function getSignedToken(
 
   if (payload.kind === "task") {
     const rows = await db
-      .select({ userId: tasks.userId })
+      .select({ userId: tasks.userId, projectId: tasks.projectId })
       .from(tasks)
       .where(eq(tasks.id, payload.id))
       .limit(1);
     if (!rows[0]) throw new Error("La tarea no existe");
     if (rows[0].userId !== session.uid) throw new Error("No autorizado");
+    await requireTaskAccess(rows[0], { write: true });
   } else {
     const rows = await db
       .select({ userId: scheduleBlocks.userId })

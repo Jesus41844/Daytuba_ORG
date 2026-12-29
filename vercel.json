@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "git": { "deploymentEnabled": { "fix/revision-integral": false } },
+  "git": {
+    "deploymentEnabled": {
+      "fix/revision-integral": false,
+      "feat/lector-e-invitaciones": false
+    }
+  },
   "crons": [
     {
       "path": "/api/cron/reminders",

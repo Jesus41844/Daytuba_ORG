@@ -12,6 +12,7 @@ import {
 import type { ProjectRow } from "@/db/schema";
 import { createNotification } from "@/features/notifications/service";
 import { requireProjectManager } from "@/lib/access";
+import { isEmailConfigured, sendEmail } from "@/lib/email";
 import {
   AppError,
   ConflictError,
@@ -19,6 +20,7 @@ import {
   NotFoundError,
 } from "@/lib/errors";
 import { sendPushNotification } from "@/lib/push";
+import { escapeHtml, getAppBaseUrl } from "@/lib/reminders";
 import type { AuthUser } from "@/lib/auth/session";
 import type {
   AppNotification,
@@ -55,6 +57,32 @@ export type Notice = {
   url?: string;
 };
 
+async function emailInvite(userId: string, title: string, body: string) {
+  if (!isEmailConfigured()) return;
+  try {
+    const [target] = await db
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    if (!target) return;
+    const url = `${getAppBaseUrl()}/dashboard/requests`;
+    await sendEmail({
+      to: target.email,
+      subject: title,
+      text: `${title}\n${body}\n\nRespóndela en Daytuba Tasks: ${url}`,
+      html: `
+<h2>Invitación</h2>
+<p><strong>${escapeHtml(title)}</strong></p>
+<p>${escapeHtml(body)}</p>
+<p><a href="${url}">Ver la invitación en Daytuba Tasks</a></p>
+`,
+    });
+  } catch (error) {
+    console.error("No se pudo enviar la invitación por correo", error);
+  }
+}
+
 /** Se llama después de confirmar la transacción y nunca rompe el flujo. */
 export async function notify(actor: AuthUser, notice: Notice | null) {
   if (!notice || notice.userId === actor.uid) return;
@@ -77,6 +105,9 @@ export async function notify(actor: AuthUser, notice: Notice | null) {
     });
   } catch (error) {
     console.error("No se pudo notificar", error);
+  }
+  if (notice.type === "invite") {
+    await emailInvite(notice.userId, title, notice.body);
   }
 }
 
