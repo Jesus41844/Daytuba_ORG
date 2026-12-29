@@ -99,6 +99,16 @@ export async function getAccessibleProjects(
   });
 }
 
+/** Proyectos donde el usuario solo puede mirar: la interfaz no ofrece editar. */
+export const getReadOnlyProjectIds = cache(
+  async (userId: string): Promise<Set<string>> => {
+    const accessible = await getAccessibleProjects(userId);
+    return new Set(
+      accessible.filter((p) => p.role === "viewer").map((p) => p.id)
+    );
+  }
+);
+
 const ROLE_RANK: Record<ProjectRole, number> = {
   viewer: 0,
   member: 1,

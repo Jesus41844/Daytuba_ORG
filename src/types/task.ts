@@ -53,6 +53,8 @@ export interface Task {
   pdfUrl: string | null;
   pdfName: string | null;
   source: TaskSource;
+  /** Solo en listados: está en un proyecto donde el usuario es lector. */
+  readOnly?: boolean;
   moodlePlatform: MoodlePlatform | null;
   moodleCourseId: string | null;
   moodleAssignmentId: string | null;
@@ -77,6 +79,7 @@ export type TaskSummary = Pick<
   | "categories"
   | "source"
   | "updatedAt"
+  | "readOnly"
 >;
 
 export interface Project {
@@ -94,6 +97,7 @@ export interface Project {
   workspaceId: string | null;
   createdAt: string;
   updatedAt: string;
+  readOnly?: boolean;
 }
 
 export interface Workspace {

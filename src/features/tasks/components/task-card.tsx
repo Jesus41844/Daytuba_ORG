@@ -161,7 +161,7 @@ export function TaskCard({
               </Badge>
             ))}
           </div>
-          {!readOnly && (
+          {!readOnly && !task.readOnly && (
             <div className="relative z-10 flex items-center gap-1">
               <Button
                 variant="ghost"

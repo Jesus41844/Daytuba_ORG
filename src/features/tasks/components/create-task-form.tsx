@@ -107,7 +107,9 @@ export function CreateTaskForm({
 
   const projectItems = [
     { value: "", label: "Sin proyecto" },
-    ...projects.map((project) => ({ value: project.id, label: project.name })),
+    ...projects
+      .filter((project) => !project.readOnly)
+      .map((project) => ({ value: project.id, label: project.name })),
   ];
 
   const selectedProjectLabel =

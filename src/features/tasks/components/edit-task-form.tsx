@@ -133,7 +133,10 @@ export function EditTaskForm({
 
   const projectItems = [
     { value: "", label: "Sin proyecto" },
-    ...projects.map((p) => ({ value: p.id, label: p.name })),
+    // El proyecto actual se queda aunque sea de solo lectura: hay que nombrarlo.
+    ...projects
+      .filter((p) => !p.readOnly || p.id === task.projectId)
+      .map((p) => ({ value: p.id, label: p.name })),
   ];
 
   const selectedProjectLabel =
